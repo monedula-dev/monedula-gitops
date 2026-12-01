@@ -167,6 +167,10 @@ type BuildOptions struct {
 	// IncludeConnectingUser forces the connecting principal's credential to be
 	// captured anyway (CLI flag --include-connecting-user).
 	IncludeConnectingUser bool
+	// BrokerDefaultPlacement is true when the target KafkaCluster declares
+	// defaults.replicaPlacement. Replication factor is then omitted from every
+	// imported topic, because validation rejects it on such a cluster.
+	BrokerDefaultPlacement bool
 }
 
 // Build converts a snapshot into manifests stamped with clusterName as
@@ -242,9 +246,10 @@ func Build(snap Snapshot, clusterName string, accessBackends []string, mdsCfg *v
 		// Omit the replication factor when the topic carries a replica-placement
 		// constraint: validation treats the two as mutually exclusive (the
 		// constraint determines replication), so emitting both would generate a
-		// manifest the tool itself rejects.
+		// manifest the tool itself rejects. The same applies when the cluster
+		// declares defaults.replicaPlacement (broker-level constraint).
 		_, hasPlacement := ts.Config[placementConstraintsKey]
-		if ts.ReplicationFactor > 0 && !hasPlacement {
+		if ts.ReplicationFactor > 0 && !hasPlacement && !opt.BrokerDefaultPlacement {
 			rf := ts.ReplicationFactor
 			tp.Spec.ReplicationFactor = &rf
 		}

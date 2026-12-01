@@ -1391,3 +1391,22 @@ func TestBuildFallbackPreservesSchemaWarnings(t *testing.T) {
 		t.Fatalf("warnings not sorted: %v", r.Warnings)
 	}
 }
+
+func TestBuildOmitsRFUnderBrokerDefaultPlacement(t *testing.T) {
+	// A cluster that declares defaults.replicaPlacement has a broker-level
+	// placement constraint: no topic config carries it, yet validation rejects
+	// any spec.replicationFactor on that cluster. Import must not emit one.
+	snap := importer.Snapshot{
+		Topics: []importer.TopicSnapshot{
+			{Name: "plain", Partitions: 6, ReplicationFactor: 4},
+		},
+	}
+	r := importer.Build(snap, "prod", nil, nil, importer.BuildOptions{BrokerDefaultPlacement: true})
+
+	if len(r.Topics) != 1 {
+		t.Fatalf("want 1 topic, got %d", len(r.Topics))
+	}
+	if rf := r.Topics[0].Spec.ReplicationFactor; rf != nil {
+		t.Fatalf("topic on a replica-placement cluster must omit RF, got %d", *rf)
+	}
+}
