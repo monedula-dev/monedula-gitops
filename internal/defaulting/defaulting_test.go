@@ -165,7 +165,8 @@ func TestTopicClusterRFSkippedWithClusterReplicaPlacement(t *testing.T) {
 	rf := 3
 	tp := &v1alpha1.KafkaTopic{ObjectMeta: metav1.ObjectMeta{Name: "orders"}}
 	// Both set is itself a validation error on the cluster; defaulting must
-	// still not inject the replication factor, or every topic would also fail.
+	// still not inject the replication factor, or each topic would report a
+	// second, misleading error on top of the cluster one.
 	Topic(tp, &v1alpha1.ClusterDefaults{
 		ReplicationFactor: &rf,
 		ReplicaPlacement:  &v1alpha1.ReplicaPlacement{Constraints: v1alpha1.ReplicaPlacementBrokerDefault},

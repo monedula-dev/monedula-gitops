@@ -2,12 +2,13 @@
 # confluent.placement.constraints (for example a 2.5 DC topology).
 # replicaPlacement tells monedula-gitops that the constraint decides
 # replication, so it never sends a replication factor to this cluster:
-# defaults.replicationFactor is not allowed here, and topics that reference
-# this cluster must omit spec.replicationFactor.
+# defaults.replicationFactor is not allowed here, and topics and mirror topics
+# that reference this cluster must omit spec.replicationFactor.
 apiVersion: gitops.monedula.dev/v1alpha1
 kind: KafkaCluster
 metadata:
   name: prod-mrc
+  namespace: monedula-system
 spec:
   bootstrapServers: kafka-dc1.example.com:9092,kafka-dc2.example.com:9092
   defaults:
