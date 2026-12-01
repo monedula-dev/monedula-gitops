@@ -407,4 +407,7 @@ func TestReconcileMirrorWithoutReplicationFactorCreatesUnderClusterReplicaPlacem
 	if len(r.Created()) != 1 {
 		t.Fatalf("want 1 created mirror, got %d", len(r.Created()))
 	}
+	if rf := r.Created()[0].ReplicationFactor; rf != 0 {
+		t.Fatalf("mirror must be created without a replication factor, got %d", rf)
+	}
 }

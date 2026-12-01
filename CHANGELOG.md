@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replication factor for both kinds. Before this, a default or explicit replication factor was sent
   and bypassed the broker-level constraint. In the operator, a `KafkaTopic` or `KafkaMirrorTopic`
   that already sets `spec.replicationFactor` reports `ValidationFailed` once its cluster declares
-  `replicaPlacement`; remove the field from the resource to clear it.
+  `replicaPlacement` and is not reconciled (for a mirror topic that includes health reporting) until
+  the field is removed from the resource.
 
 ## [1.1.0] - 2026-11-11
 
