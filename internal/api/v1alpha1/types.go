@@ -287,6 +287,30 @@ type SchemaRegistryAuth struct {
 type ClusterDefaults struct {
 	ReplicationFactor   *int   `json:"replicationFactor,omitempty"`
 	TopicDeletionPolicy string `json:"topicDeletionPolicy,omitempty"`
+	// ReplicaPlacement declares that replica placement on this cluster is
+	// decided by a placement constraint rather than a replication factor.
+	// Mutually exclusive with ReplicationFactor; topics of such a cluster must
+	// not set spec.replicationFactor.
+	ReplicaPlacement *ReplicaPlacement `json:"replicaPlacement,omitempty"`
+}
+
+// ReplicaPlacementBrokerDefault is the only ReplicaPlacement.Constraints
+// value: the brokers carry a default confluent.placement.constraints.
+const ReplicaPlacementBrokerDefault = "BrokerDefault"
+
+// ReplicaPlacement describes where the cluster's placement constraint comes
+// from. The tool declares the constraint; it never applies it to the brokers.
+type ReplicaPlacement struct {
+	// +kubebuilder:validation:Enum=BrokerDefault
+	Constraints string `json:"constraints"`
+}
+
+// HasReplicaPlacement reports whether the cluster declares replica placement.
+// It is nil-safe and deliberately ignores the Constraints value: an invalid
+// value is a validation error, but it must still stop replication-factor
+// defaulting.
+func (d *ClusterDefaults) HasReplicaPlacement() bool {
+	return d != nil && d.ReplicaPlacement != nil
 }
 
 // TenancyConfig restricts which namespaces may reference this cluster and

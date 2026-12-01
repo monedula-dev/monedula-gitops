@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: kafkaclusters.gitops.monedula.dev
 spec:
   group: gitops.monedula.dev
@@ -595,6 +595,20 @@ spec:
                 type: string
               defaults:
                 properties:
+                  replicaPlacement:
+                    description: |-
+                      ReplicaPlacement declares that replica placement on this cluster is
+                      decided by a placement constraint rather than a replication factor.
+                      Mutually exclusive with ReplicationFactor; topics of such a cluster must
+                      not set spec.replicationFactor.
+                    properties:
+                      constraints:
+                        enum:
+                        - BrokerDefault
+                        type: string
+                    required:
+                    - constraints
+                    type: object
                   replicationFactor:
                     type: integer
                   topicDeletionPolicy:
