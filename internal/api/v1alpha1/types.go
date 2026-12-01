@@ -287,10 +287,11 @@ type SchemaRegistryAuth struct {
 type ClusterDefaults struct {
 	ReplicationFactor   *int   `json:"replicationFactor,omitempty"`
 	TopicDeletionPolicy string `json:"topicDeletionPolicy,omitempty"`
-	// ReplicaPlacement declares that replica placement on this cluster is
+	// replicaPlacement declares that replica placement on this cluster is
 	// decided by a placement constraint rather than a replication factor.
-	// Mutually exclusive with ReplicationFactor; topics of such a cluster must
-	// not set spec.replicationFactor.
+	// The tool only declares the constraint; it never applies it to the
+	// brokers. Mutually exclusive with replicationFactor. Topics on such a
+	// cluster must not set spec.replicationFactor.
 	ReplicaPlacement *ReplicaPlacement `json:"replicaPlacement,omitempty"`
 }
 
@@ -301,6 +302,8 @@ const ReplicaPlacementBrokerDefault = "BrokerDefault"
 // ReplicaPlacement describes where the cluster's placement constraint comes
 // from. The tool declares the constraint; it never applies it to the brokers.
 type ReplicaPlacement struct {
+	// constraints selects the source of the placement constraint.
+	// BrokerDefault: the brokers carry a default confluent.placement.constraints.
 	// +kubebuilder:validation:Enum=BrokerDefault
 	Constraints string `json:"constraints"`
 }

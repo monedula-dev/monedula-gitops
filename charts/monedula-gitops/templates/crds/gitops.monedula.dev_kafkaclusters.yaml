@@ -600,12 +600,16 @@ spec:
                 properties:
                   replicaPlacement:
                     description: |-
-                      ReplicaPlacement declares that replica placement on this cluster is
+                      replicaPlacement declares that replica placement on this cluster is
                       decided by a placement constraint rather than a replication factor.
-                      Mutually exclusive with ReplicationFactor; topics of such a cluster must
-                      not set spec.replicationFactor.
+                      The tool only declares the constraint; it never applies it to the
+                      brokers. Mutually exclusive with replicationFactor. Topics on such a
+                      cluster must not set spec.replicationFactor.
                     properties:
                       constraints:
+                        description: |-
+                          constraints selects the source of the placement constraint.
+                          BrokerDefault: the brokers carry a default confluent.placement.constraints.
                         enum:
                         - BrokerDefault
                         type: string
