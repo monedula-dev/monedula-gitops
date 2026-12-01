@@ -2327,3 +2327,65 @@ func TestValidate_UserNilClustersSkipsClusterCheck(t *testing.T) {
 	errs := Validate(Input{Users: []*v1alpha1.KafkaUser{u}})
 	require.Empty(t, errs)
 }
+
+func placementCluster() *v1alpha1.KafkaCluster {
+	cl := cfgCluster()
+	cl.Spec.Defaults = &v1alpha1.ClusterDefaults{
+		ReplicaPlacement: &v1alpha1.ReplicaPlacement{Constraints: v1alpha1.ReplicaPlacementBrokerDefault},
+	}
+	return cl
+}
+
+func TestTopicReplicationFactorRejectedUnderClusterReplicaPlacement(t *testing.T) {
+	rf := 3
+	tp := topic("orders", "prod", "payments.orders", 6)
+	tp.Spec.ReplicationFactor = &rf
+	errs := Validate(Input{
+		Topics:   []*v1alpha1.KafkaTopic{tp},
+		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": placementCluster()},
+	})
+	require.True(t, errorsContain(errs, "spec.replicationFactor must be omitted"),
+		"expected replicationFactor rejection, got %v", errs)
+}
+
+func TestTopicWithoutReplicationFactorValidUnderClusterReplicaPlacement(t *testing.T) {
+	tp := topic("orders", "prod", "payments.orders", 6)
+	errs := Validate(Input{
+		Topics:   []*v1alpha1.KafkaTopic{tp},
+		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": placementCluster()},
+	})
+	require.Empty(t, errs)
+}
+
+func TestTopicReplicationFactorNotCheckedWithoutClusters(t *testing.T) {
+	// validate-mode without a cluster config: cluster-dependent checks are skipped.
+	rf := 3
+	tp := topic("orders", "prod", "payments.orders", 6)
+	tp.Spec.ReplicationFactor = &rf
+	errs := Validate(Input{Topics: []*v1alpha1.KafkaTopic{tp}})
+	require.Empty(t, errs)
+}
+
+func TestClusterReplicaPlacementExcludesDefaultReplicationFactor(t *testing.T) {
+	rf := 3
+	cl := placementCluster()
+	cl.Spec.Defaults.ReplicationFactor = &rf
+	errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cl}})
+	require.True(t, errorsContain(errs, "defaults.replicationFactor and defaults.replicaPlacement are mutually exclusive"),
+		"expected cluster mutual-exclusion error, got %v", errs)
+}
+
+func TestClusterReplicaPlacementRejectsUnknownConstraints(t *testing.T) {
+	for _, v := range []string{"", "Topic", "brokerdefault"} {
+		cl := placementCluster()
+		cl.Spec.Defaults.ReplicaPlacement.Constraints = v
+		errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cl}})
+		require.True(t, errorsContain(errs, "invalid defaults.replicaPlacement.constraints"),
+			"constraints %q: expected invalid-value error, got %v", v, errs)
+	}
+}
+
+func TestClusterReplicaPlacementValid(t *testing.T) {
+	errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": placementCluster()}})
+	require.Empty(t, errs)
+}

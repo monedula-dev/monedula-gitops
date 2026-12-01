@@ -619,8 +619,17 @@ func Validate(in Input) []error {
 			cl, ok := in.Clusters[tp.Spec.ClusterRef.Name]
 			if !ok {
 				errs = append(errs, errf("KafkaTopic %s references cluster %q, but no KafkaCluster config with that name was provided", name, tp.Spec.ClusterRef.Name))
-			} else if tp.Spec.Schema != nil && (cl.Spec.SchemaRegistry == nil || cl.Spec.SchemaRegistry.Endpoint == "") {
-				errs = append(errs, errf("KafkaTopic %s: spec.schema requires KafkaCluster %q to configure schemaRegistry", name, tp.Spec.ClusterRef.Name))
+			} else {
+				if tp.Spec.Schema != nil && (cl.Spec.SchemaRegistry == nil || cl.Spec.SchemaRegistry.Endpoint == "") {
+					errs = append(errs, errf("KafkaTopic %s: spec.schema requires KafkaCluster %q to configure schemaRegistry", name, tp.Spec.ClusterRef.Name))
+				}
+				// A cluster that declares defaults.replicaPlacement has a
+				// broker-level placement constraint, which an explicit
+				// replication factor would bypass. The topic manifest cannot
+				// show that constraint, so the cluster declaration is the guard.
+				if tp.Spec.ReplicationFactor != nil && cl.Spec.Defaults.HasReplicaPlacement() {
+					errs = append(errs, errf("KafkaTopic %s: spec.replicationFactor must be omitted: KafkaCluster %q declares defaults.replicaPlacement, so the placement constraint determines replication", name, tp.Spec.ClusterRef.Name))
+				}
 			}
 		}
 	}
@@ -811,6 +820,17 @@ func Validate(in Input) []error {
 		if cl.Spec.Defaults != nil {
 			if p := cl.Spec.Defaults.TopicDeletionPolicy; p != "" && p != "Orphan" && p != "Delete" {
 				errs = append(errs, errf("KafkaCluster %s: invalid defaults.topicDeletionPolicy %q (must be Orphan or Delete)", k, p))
+			}
+			// defaults.replicaPlacement: the only constraints source is
+			// BrokerDefault, and a placement constraint excludes a default
+			// replication factor.
+			if rp := cl.Spec.Defaults.ReplicaPlacement; rp != nil {
+				if rp.Constraints != v1alpha1.ReplicaPlacementBrokerDefault {
+					errs = append(errs, errf("KafkaCluster %s: invalid defaults.replicaPlacement.constraints %q (must be %s)", k, rp.Constraints, v1alpha1.ReplicaPlacementBrokerDefault))
+				}
+				if cl.Spec.Defaults.ReplicationFactor != nil {
+					errs = append(errs, errf("KafkaCluster %s: defaults.replicationFactor and defaults.replicaPlacement are mutually exclusive", k))
+				}
 			}
 		}
 		// Independent TLS rules: (a) clientCert and clientKey must be set together;
