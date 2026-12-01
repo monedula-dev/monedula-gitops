@@ -2389,3 +2389,37 @@ func TestClusterReplicaPlacementValid(t *testing.T) {
 	errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": placementCluster()}})
 	require.Empty(t, errs)
 }
+
+func TestMirrorTopicReplicationFactorRejectedUnderClusterReplicaPlacement(t *testing.T) {
+	rf := 3
+	m := mkMirror("orders-mirror", "prod", "orders", "")
+	m.Spec.ReplicationFactor = &rf
+	cl := placementCluster()
+	cl.Spec.REST = &v1alpha1.KafkaRESTConfig{}
+	errs := Validate(Input{
+		MirrorTopics: []*v1alpha1.KafkaMirrorTopic{m},
+		Clusters:     map[string]*v1alpha1.KafkaCluster{"prod": cl},
+	})
+	require.True(t, errorsContain(errs, "KafkaMirrorTopic"), "expected a KafkaMirrorTopic error, got %v", errs)
+	require.True(t, errorsContain(errs, "spec.replicationFactor must be omitted"),
+		"expected replicationFactor rejection, got %v", errs)
+}
+
+func TestMirrorTopicWithoutReplicationFactorValidUnderClusterReplicaPlacement(t *testing.T) {
+	m := mkMirror("orders-mirror", "prod", "orders", "")
+	cl := placementCluster()
+	cl.Spec.REST = &v1alpha1.KafkaRESTConfig{}
+	errs := Validate(Input{
+		MirrorTopics: []*v1alpha1.KafkaMirrorTopic{m},
+		Clusters:     map[string]*v1alpha1.KafkaCluster{"prod": cl},
+	})
+	require.False(t, errorsContain(errs, "spec.replicationFactor must be omitted"),
+		"unexpected replica-placement error: %v", errs)
+}
+
+func TestMirrorReplicaPlacementErrorNilCluster(t *testing.T) {
+	rf := 3
+	m := mkMirror("orders-mirror", "prod", "orders", "")
+	m.Spec.ReplicationFactor = &rf
+	require.NoError(t, MirrorReplicaPlacementError(m, nil))
+}

@@ -650,8 +650,13 @@ func Validate(in Input) []error {
 			cl, ok := in.Clusters[m.Spec.ClusterRef.Name]
 			if !ok {
 				errs = append(errs, errf("KafkaMirrorTopic %s references cluster %q, but no KafkaCluster config with that name was provided", name, m.Spec.ClusterRef.Name))
-			} else if cl.Spec.REST == nil {
-				errs = append(errs, errf("KafkaMirrorTopic %s: cluster %q has no spec.rest; mirror topics need Kafka REST v3", name, m.Spec.ClusterRef.Name))
+			} else {
+				if cl.Spec.REST == nil {
+					errs = append(errs, errf("KafkaMirrorTopic %s: cluster %q has no spec.rest; mirror topics need Kafka REST v3", name, m.Spec.ClusterRef.Name))
+				}
+				if err := MirrorReplicaPlacementError(m, cl); err != nil {
+					errs = append(errs, err)
+				}
 			}
 		}
 	}
@@ -1021,6 +1026,19 @@ func validateTenancyConfig(clusterName string, t *v1alpha1.TenancyConfig) []erro
 	}
 
 	return errs
+}
+
+// MirrorReplicaPlacementError returns the error for a KafkaMirrorTopic that
+// sets spec.replicationFactor on a cluster declaring defaults.replicaPlacement,
+// or nil when the combination is fine (including a nil cluster). Such a
+// cluster has a broker-level placement constraint, which an explicit
+// replication factor on the mirror topic create would bypass. Shared by
+// Validate and the operator's mirror reconcile so both refuse identically.
+func MirrorReplicaPlacementError(m *v1alpha1.KafkaMirrorTopic, cl *v1alpha1.KafkaCluster) error {
+	if cl == nil || m.Spec.ReplicationFactor == nil || !cl.Spec.Defaults.HasReplicaPlacement() {
+		return nil
+	}
+	return errf("KafkaMirrorTopic %s: spec.replicationFactor must be omitted: KafkaCluster %q declares defaults.replicaPlacement, so the placement constraint determines replication", m.Name, m.Spec.ClusterRef.Name)
 }
 
 // ValidateMirrorTopicShape checks the per-resource shape rules of a
