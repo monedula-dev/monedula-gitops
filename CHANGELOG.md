@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Replica placement declaration:** new `KafkaCluster` field
+  `spec.defaults.replicaPlacement.constraints: BrokerDefault` for clusters whose brokers set a
+  default `confluent.placement.constraints`. On such a cluster the tool never sends a replication
+  factor: `defaults.replicationFactor` is rejected, `spec.replicationFactor` on any of its topics is
+  a validation error, and `import cluster` omits replication factor. Before this, a default or
+  explicit replication factor was sent and bypassed the broker-level constraint. In the operator, a
+  `KafkaTopic` that already sets `spec.replicationFactor` reports `ValidationFailed` once its
+  cluster declares `replicaPlacement`; remove the field from the topic to clear it.
+
 ## [1.1.0] - 2026-11-11
 
 ### Added
