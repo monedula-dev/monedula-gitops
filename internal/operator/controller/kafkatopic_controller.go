@@ -27,6 +27,7 @@ import (
 	"github.com/monedula-dev/monedula-gitops/internal/defaulting"
 	"github.com/monedula-dev/monedula-gitops/internal/kafka"
 	"github.com/monedula-dev/monedula-gitops/internal/kafkarest"
+	"github.com/monedula-dev/monedula-gitops/internal/leaderdist"
 	"github.com/monedula-dev/monedula-gitops/internal/mds"
 	"github.com/monedula-dev/monedula-gitops/internal/mirror"
 	"github.com/monedula-dev/monedula-gitops/internal/operator"
@@ -43,6 +44,10 @@ import (
 // on this cadence so drift introduced out-of-band (a manual change on the
 // broker) is re-detected even without a spec change. See resync.go.
 const topicRequeueAfter = DefaultResyncInterval
+
+// leaderDistributionTimeout bounds the leader distribution pass of one topic,
+// so a slow broker cannot hold a reconcile worker.
+const leaderDistributionTimeout = 2 * time.Minute
 
 // FinalizerName is the finalizer placed on managed resources so the controller
 // can run cluster-side cleanup (per the resource's deletionPolicy) before
@@ -333,6 +338,10 @@ func (r *KafkaTopicReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// LastTransitionTime preservation) reads the status of the object fetched at
 	// the top of this Reconcile, as it always has.
 	resolver := &operator.K8sResolver{Client: r.Client, Namespace: topic.Namespace, Ctx: ctx}
+	var prevLD *v1alpha1.TopicLeaderDistributionStatus
+	if topic.Status != nil {
+		prevLD = topic.Status.LeaderDistribution
+	}
 	st, rerr := reconcile.ReconcileTopic(ctx, &topic, &cluster, k, sr, resolver, view, mdsClient, rbView, mirrors)
 	// Substrate mutations are done: release the locks before the status write
 	// below (which may retry on conflict) so other writers on this cluster
@@ -340,6 +349,30 @@ func (r *KafkaTopicReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// substrates first, then the identity lock.
 	unlockSubstrates()
 	unlockIdentity()
+
+	// Leader distribution runs outside the substrate locks: it can wait on
+	// election retries, and it shares no state with other resources. It only
+	// writes its own condition and status block and never changes Ready, the
+	// phase, the drift gauge or the error returned below. It runs when the
+	// topic exists and its own reconcile did not fail; otherwise the previous
+	// record is carried over untouched.
+	st.LeaderDistribution = prevLD.DeepCopy()
+	var ld reconcile.LeaderDistributionOutcome
+	if rerr == nil && st.ObservedTopic != nil && !meta.IsStatusConditionTrue(st.Conditions, v1alpha1.CondValidationFailed) {
+		enforce := topic.Spec.Reconciliation != nil && topic.Spec.Reconciliation.Mode == reconcile.ModeEnforce
+		ldCtx, cancel := context.WithTimeout(ctx, leaderDistributionTimeout)
+		ld = reconcile.ReconcileLeaderDistribution(ldCtx, &st, prevLD, &topic, &cluster, k, time.Now(), enforce)
+		cancel()
+		if ld.Transitioned {
+			switch ld.Reason {
+			case leaderdist.ReasonCorrected:
+				r.event(&topic, corev1.EventTypeNormal, "LeaderDistributionCorrected", ld.Message)
+			case leaderdist.ReasonContested, leaderdist.ReasonFailed:
+				r.event(&topic, corev1.EventTypeWarning, "LeaderDistribution"+ld.Reason, ld.Message)
+			}
+		}
+	}
+
 	// Self-lockout guard (spec §30.3): on Enforce reconciles, warn when the
 	// topic's desired ACLs omit the operator's own connecting principal. The
 	// engine has already defaulted the topic in place, so the compiled set and
@@ -367,7 +400,11 @@ func (r *KafkaTopicReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, rerr // transient: requeue with backoff
 	}
 	r.event(&topic, corev1.EventTypeNormal, "Reconciled", "topic reconciled")
-	return ctrl.Result{RequeueAfter: resyncInterval(r.ResyncInterval)}, nil
+	after := resyncInterval(r.ResyncInterval)
+	if ld.RequeueAfter > 0 && ld.RequeueAfter < after {
+		after = ld.RequeueAfter
+	}
+	return ctrl.Result{RequeueAfter: after}, nil
 }
 
 // managedTopicKeys tracks which KafkaTopics have already been counted into the
