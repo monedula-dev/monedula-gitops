@@ -1,6 +1,7 @@
 package franz
 
 import (
+	"encoding/binary"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,9 +41,15 @@ func TestDecodeObserversRejectsMalformed(t *testing.T) {
 		"empty":     {},
 		"truncated": {0x03, 0, 0, 0, 3, 0, 0},
 		"trailing":  {0x02, 0, 0, 0, 3, 0xff},
+		// A length whose byte count overflows int: (n-1)*4 wraps to 0 for the
+		// first and n-1 is negative as an int for the second.
+		"huge":          binary.AppendUvarint(nil, 1<<62+1),
+		"huge negative": binary.AppendUvarint(nil, 1<<63+1),
 	} {
-		_, err := decodeObservers(b)
-		assert.Error(t, err, name)
+		assert.NotPanics(t, func() {
+			_, err := decodeObservers(b)
+			assert.Error(t, err, name)
+		}, name)
 	}
 }
 

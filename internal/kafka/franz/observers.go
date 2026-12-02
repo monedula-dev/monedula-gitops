@@ -40,10 +40,14 @@ func decodeObservers(b []byte) ([]int32, error) {
 	if n == 0 {
 		n = 1 // null array
 	}
-	count := int(n - 1)
-	if len(b) != count*4 {
-		return nil, fmt.Errorf("observers field: %d id(s) need %d byte(s), got %d", count, count*4, len(b))
+	// Bound the length in unsigned space, against the bytes actually present,
+	// before it becomes an int: a hostile length would otherwise overflow the
+	// multiplication (or turn negative) and reach make.
+	ids := n - 1
+	if ids > uint64(len(b))/4 || ids*4 != uint64(len(b)) {
+		return nil, fmt.Errorf("observers field: length says %d id(s), which does not match %d byte(s)", ids, len(b))
 	}
+	count := int(ids)
 	out := make([]int32, 0, count)
 	for i := 0; i < count; i++ {
 		out = append(out, int32(binary.BigEndian.Uint32(b[i*4:])))
