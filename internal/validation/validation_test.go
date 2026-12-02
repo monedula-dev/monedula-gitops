@@ -2433,9 +2433,33 @@ func TestTopicLeaderDistributionEnabledNeedsClusterPolicy(t *testing.T) {
 
 	errs = Validate(Input{
 		Topics:   []*v1alpha1.KafkaTopic{tp},
+		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cfgCluster()},
+	})
+	require.True(t, errorsContain(errs, "spec.leaderDistribution.enabled is true"), "no defaults at all: got %v", errs)
+
+	errs = Validate(Input{
+		Topics:   []*v1alpha1.KafkaTopic{tp},
 		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": leaderCluster("dc1", "dc2")},
 	})
 	require.Empty(t, errs)
+}
+
+func TestTopicOptInWithEmptyRackBlockReportsOnlyTheRackError(t *testing.T) {
+	yes := true
+	tp := topic("orders", "prod", "payments.orders", 6)
+	tp.Spec.LeaderDistribution = &v1alpha1.TopicLeaderDistribution{Enabled: &yes}
+	errs := Validate(Input{
+		Topics:   []*v1alpha1.KafkaTopic{tp},
+		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": leaderCluster()},
+	})
+	require.True(t, errorsContain(errs, "needs at least two distinct racks"), "got %v", errs)
+	require.False(t, errorsContain(errs, "spec.leaderDistribution.enabled is true"), "misleading topic error: %v", errs)
+}
+
+func TestLeaderDistributionDuplicateRacksOnlyReportDuplicate(t *testing.T) {
+	errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": leaderCluster("dc1", "dc2", "dc1")}})
+	require.True(t, errorsContain(errs, `lists "dc1" more than once`), "got %v", errs)
+	require.False(t, errorsContain(errs, "needs at least two distinct racks"), "got %v", errs)
 }
 
 func TestTopicLeaderDistributionOptOutAlwaysValid(t *testing.T) {

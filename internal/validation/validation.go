@@ -633,7 +633,7 @@ func Validate(in Input) []error {
 				// An explicit opt-in on a cluster with no policy would
 				// silently do nothing, so it is rejected.
 				if ld := tp.Spec.LeaderDistribution; ld != nil && ld.Enabled != nil && *ld.Enabled &&
-					len(cl.Spec.Defaults.LeaderDistributionRacks()) == 0 {
+					!cl.Spec.Defaults.HasLeaderDistribution() {
 					errs = append(errs, errf("KafkaTopic %s: spec.leaderDistribution.enabled is true, but KafkaCluster %q declares no defaults.replicaPlacement.leaderDistribution", name, tp.Spec.ClusterRef.Name))
 				}
 			}

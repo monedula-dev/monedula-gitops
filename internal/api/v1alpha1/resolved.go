@@ -27,6 +27,12 @@ func (d *ClusterDefaults) LeaderDistributionRacks() []string {
 	return d.ReplicaPlacement.LeaderDistribution.Racks
 }
 
+// HasLeaderDistribution reports whether the cluster declares a leader
+// distribution block, whatever its rack list holds. Nil-safe.
+func (d *ClusterDefaults) HasLeaderDistribution() bool {
+	return d != nil && d.ReplicaPlacement != nil && d.ReplicaPlacement.LeaderDistribution != nil
+}
+
 // LeaderDistributionEnabled reports whether the cluster leader distribution
 // policy applies to this topic. Only an explicit enabled: false opts out.
 func (t *KafkaTopic) LeaderDistributionEnabled() bool {

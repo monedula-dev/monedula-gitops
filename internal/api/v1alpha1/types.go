@@ -318,6 +318,7 @@ type LeaderDistribution struct {
 	// racks are the broker.rack values that share leadership. At least two,
 	// all distinct.
 	// +kubebuilder:validation:MinItems=2
+	// +kubebuilder:validation:items:MinLength=1
 	// +listType=set
 	Racks []string `json:"racks"`
 }

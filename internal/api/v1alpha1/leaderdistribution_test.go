@@ -33,3 +33,13 @@ func TestLeaderDistributionEnabledDefaultsToTrue(t *testing.T) {
 	topic.Spec.LeaderDistribution.Enabled = &no
 	assert.False(t, topic.LeaderDistributionEnabled())
 }
+
+func TestHasLeaderDistributionIsNilSafe(t *testing.T) {
+	var d *ClusterDefaults
+	assert.False(t, d.HasLeaderDistribution())
+	assert.False(t, (&ClusterDefaults{}).HasLeaderDistribution())
+	assert.False(t, (&ClusterDefaults{ReplicaPlacement: &ReplicaPlacement{}}).HasLeaderDistribution())
+	assert.True(t, (&ClusterDefaults{ReplicaPlacement: &ReplicaPlacement{
+		LeaderDistribution: &LeaderDistribution{},
+	}}).HasLeaderDistribution())
+}

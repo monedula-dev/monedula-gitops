@@ -622,6 +622,7 @@ spec:
                               racks are the broker.rack values that share leadership. At least two,
                               all distinct.
                             items:
+                              minLength: 1
                               type: string
                             minItems: 2
                             type: array
