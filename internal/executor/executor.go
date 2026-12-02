@@ -241,7 +241,7 @@ func applyOne(ctx context.Context, c Clients, op operations.Operation, ap Approv
 	// divergence only a spec or out-of-band change resolves: Unsupported.
 	// StateReadError is a transient read failure: Failed.
 	switch op.Action {
-	case operations.MirrorTopicProgressing:
+	case operations.MirrorTopicProgressing, operations.LeaderDistributionSkewed:
 		return OpResult{Op: op, Status: ReportOnly}
 	case operations.MirrorTopicUnhealthy, operations.MirrorTopicStopping,
 		operations.MirrorTopicPromoted, operations.MirrorTopicStalled,

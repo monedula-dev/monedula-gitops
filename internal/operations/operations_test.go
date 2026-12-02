@@ -90,3 +90,8 @@ func TestInformationalAndOperationalError(t *testing.T) {
 		require.Equal(t, a == StateReadError, OperationalError(a), a)
 	}
 }
+
+func TestLeaderDistributionSkewedIsInformational(t *testing.T) {
+	require.True(t, Informational(LeaderDistributionSkewed))
+	require.False(t, OperationalError(LeaderDistributionSkewed))
+}

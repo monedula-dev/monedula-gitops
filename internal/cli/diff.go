@@ -309,6 +309,9 @@ func computeOps(ctx context.Context, f *sharedFlags, requireClusters bool, rotat
 		diff.Desired{Topics: plan.DesiredTopics, Mirrors: plan.DesiredMirrors, ACLs: plan.DesiredACLs, Schemas: plan.DesiredSchemas, Quotas: plan.DesiredQuotas, Users: plan.DesiredUsers, RotatePasswords: rotatePasswords, Scope: plan.Scope, RoleBindings: plan.DesiredRoleBindings, RoleBindingScope: plan.RoleBindingScope},
 		diff.Live{Topics: liveTopics, ACLs: liveACLs(liveACLStates), Schemas: liveSchemas, Quotas: liveQuotas, ScramCredentials: liveScram, SupersededSchemas: superseded, RoleBindings: liveRoleBindings, GlobalCompatibility: globalCompat, Mirrors: liveMirrors},
 	)
+	// Leader skew across the declared racks, as informational findings. Only
+	// read when the cluster declares racks; never fails the run.
+	ops = append(ops, leaderDistributionFindings(ctx, plan, client, liveTopics)...)
 	logger.Info("computed operations", "cluster", plan.SelectedCluster, "count", len(ops))
 	return plan, clients, cleanup, ops, nil
 }

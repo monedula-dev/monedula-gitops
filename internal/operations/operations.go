@@ -103,11 +103,18 @@ const (
 	MirrorTopicStalled                 Action = "MirrorTopicStalled"
 	UnsupportedReplicationFactorChange Action = "UnsupportedReplicationFactorChange"
 	StateReadError                     Action = "StateReadError"
+
+	// LeaderDistributionSkewed: the preferred leaders of the topic are not
+	// spread evenly across the racks its cluster declares (informational, see
+	// Informational). The operator corrects it; the CLI only reports it.
+	LeaderDistributionSkewed Action = "LeaderDistributionSkewed"
 )
 
 // Informational reports whether a finding is purely informational (expected
 // transient state, not drift that needs attention).
-func Informational(a Action) bool { return a == MirrorTopicProgressing }
+func Informational(a Action) bool {
+	return a == MirrorTopicProgressing || a == LeaderDistributionSkewed
+}
 
 // OperationalError reports whether an op records a failure to observe live
 // state rather than a difference between desired and live state.
