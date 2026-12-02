@@ -741,3 +741,64 @@ func renderOps(ops []operations.Operation) string {
 	}
 	return b.String()
 }
+
+// TestPartitionAdminOnPlainBroker exercises the leader distribution requests
+// against a single plain broker of the active matrix cell. There is nothing to
+// reorder with one replica; the point is that every request is accepted and
+// that a broker without Confluent Server's observers field is read correctly.
+func TestPartitionAdminOnPlainBroker(t *testing.T) {
+	c := startKafka(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	const topic = "partition-admin"
+	require.NoError(t, c.CreateTopic(ctx, kafka.TopicSpec{Name: topic, Partitions: 3, ReplicationFactor: 1}))
+
+	var layout []kafka.PartitionLayout
+	require.Eventually(t, func() bool {
+		l, err := c.TopicLayout(ctx, topic)
+		if err != nil || len(l) != 3 {
+			return false
+		}
+		for _, p := range l {
+			if p.Leader < 0 {
+				return false
+			}
+		}
+		layout = l
+		return true
+	}, 30*time.Second, 500*time.Millisecond, "topic layout never settled")
+
+	racks, err := c.BrokerRacks(ctx)
+	require.NoError(t, err)
+	require.Len(t, racks, 1)
+
+	var identity []kafka.PartitionAssignment
+	var all []int32
+	for i, p := range layout {
+		assert.Equal(t, int32(i), p.Partition, "layout must be sorted by partition")
+		require.Len(t, p.Replicas, 1)
+		assert.Contains(t, racks, p.Replicas[0])
+		assert.Empty(t, p.Observers)
+		identity = append(identity, kafka.PartitionAssignment{Partition: p.Partition, Replicas: p.Replicas})
+		all = append(all, p.Partition)
+	}
+
+	require.NoError(t, c.ReassignPartitions(ctx, topic, identity), "an unchanged assignment must be accepted")
+	require.NoError(t, c.ElectPreferredLeaders(ctx, topic, all), "ELECTION_NOT_NEEDED must not be an error")
+
+	busy, err := c.HasReassignmentInFlight(ctx, topic)
+	require.NoError(t, err)
+	assert.False(t, busy)
+
+	counts, err := c.LeaderCounts(ctx)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, counts[layout[0].Leader], 3)
+
+	// Reading a missing topic must fail and must not create it.
+	_, err = c.TopicLayout(ctx, topic+"-missing")
+	require.Error(t, err)
+	missing, err := c.GetTopic(ctx, topic+"-missing")
+	require.NoError(t, err)
+	assert.Nil(t, missing, "TopicLayout auto-created the topic")
+}
