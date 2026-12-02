@@ -12,6 +12,12 @@
 //	go run -tags spike ./hack/spike/leader-distribution -brokers localhost:19091 assign  <topic> <partition> <b1,b2,...>
 //	go run -tags spike ./hack/spike/leader-distribution -brokers localhost:19091 elect   <topic>
 //	go run -tags spike ./hack/spike/leader-distribution -brokers localhost:19091 pending
+//	go run -tags spike ./hack/spike/leader-distribution -brokers localhost:19091 observers <topic>
+//	go run -tags spike ./hack/spike/leader-distribution -brokers localhost:19091 assignobs <topic> <partition> <b1,b2,...> <o1,o2,...>
+//
+// observers and assignobs use Confluent's tagged field 10000 ("Observers") on
+// MetadataResponse and AlterPartitionReassignmentsRequest partitions, sent and
+// read through franz-go's unknown-tags support.
 package main
 
 import (
@@ -24,8 +30,12 @@ import (
 	"strings"
 	"time"
 
+	"encoding/binary"
+
 	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
 func main() {
@@ -36,10 +46,11 @@ func main() {
 		fail("usage: show|config|reorder|front|assign|elect|pending ...")
 	}
 
-	adm, err := kadm.NewOptClient(kgo.SeedBrokers(strings.Split(*brokers, ",")...))
+	cl, err := kgo.NewClient(kgo.SeedBrokers(strings.Split(*brokers, ",")...))
 	if err != nil {
 		fail("client: %v", err)
 	}
+	adm := kadm.NewClient(cl)
 	defer adm.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -69,6 +80,12 @@ func main() {
 		elect(ctx, adm, args[1])
 	case "pending":
 		pending(ctx, adm)
+	case "observers":
+		need(args, 2)
+		observers(ctx, cl, args[1])
+	case "assignobs":
+		need(args, 5)
+		assignObs(ctx, cl, args[1], atoi32(args[2]), ids(args[3]), ids(args[4]))
 	default:
 		fail("unknown command %q", args[0])
 	}
@@ -260,6 +277,111 @@ func pending(ctx context.Context, adm *kadm.Client) {
 			r.Topic, r.Partition, r.Replicas, r.AddingReplicas, r.RemovingReplicas)
 	}
 	fmt.Printf("%d reassignment(s) in flight\n", n)
+}
+
+// observersTag is Confluent Server's tagged field carrying the observers of a
+// partition (kafka-clients-*-ce.jar, common/message/*.json).
+const observersTag = 10000
+
+// encodeIDs encodes a compact (flexible-version) int32 array.
+func encodeIDs(v []int32) []byte {
+	b := binary.AppendUvarint(nil, uint64(len(v))+1)
+	for _, id := range v {
+		b = binary.BigEndian.AppendUint32(b, uint32(id))
+	}
+	return b
+}
+
+func decodeIDs(b []byte) []int32 {
+	n, w := binary.Uvarint(b)
+	if w <= 0 || n == 0 {
+		return nil
+	}
+	b = b[w:]
+	out := make([]int32, 0, n-1)
+	for i := uint64(0); i < n-1 && len(b) >= 4; i++ {
+		out = append(out, int32(binary.BigEndian.Uint32(b)))
+		b = b[4:]
+	}
+	return out
+}
+
+// observers prints, per partition, the replicas, ISR and the observers the
+// broker reports in the tagged metadata field.
+func observers(ctx context.Context, cl *kgo.Client, topic string) {
+	req := kmsg.NewPtrMetadataRequest()
+	rt := kmsg.NewMetadataRequestTopic()
+	rt.Topic = kmsg.StringPtr(topic)
+	req.Topics = append(req.Topics, rt)
+	resp, err := req.RequestWith(ctx, cl)
+	if err != nil {
+		fail("metadata: %v", err)
+	}
+	for _, t := range resp.Topics {
+		sort.Slice(t.Partitions, func(i, j int) bool { return t.Partitions[i].Partition < t.Partitions[j].Partition })
+		for _, p := range t.Partitions {
+			var obs []int32
+			tagged := false
+			p.UnknownTags.Each(func(k uint32, v []byte) {
+				if k == observersTag {
+					tagged = true
+					obs = decodeIDs(v)
+				}
+			})
+			fmt.Printf("p%-3d leader=%d replicas=%v isr=%v observers=%v (tag present: %v)\n",
+				p.Partition, p.Leader, p.Replicas, p.ISR, obs, tagged)
+		}
+	}
+}
+
+// assignObs submits one partition's replica list together with its observers
+// in Confluent's tagged field.
+func assignObs(ctx context.Context, cl *kgo.Client, topic string, partition int32, replicas, obs []int32) {
+	req := kmsg.NewPtrAlterPartitionAssignmentsRequest()
+	req.TimeoutMillis = 30000
+	rp := kmsg.NewAlterPartitionAssignmentsRequestTopicPartition()
+	rp.Partition = partition
+	rp.Replicas = replicas
+	rp.UnknownTags.Set(observersTag, encodeIDs(obs))
+	rt := kmsg.NewAlterPartitionAssignmentsRequestTopic()
+	rt.Topic = topic
+	rt.Partitions = append(rt.Partitions, rp)
+	req.Topics = append(req.Topics, rt)
+	fmt.Printf("request p%d -> replicas=%v observers=%v\n", partition, replicas, obs)
+	resp, err := req.RequestWith(ctx, cl)
+	if err != nil {
+		fail("alter partition assignments (request level): %v", err)
+	}
+	if e := kerr.ErrorForCode(resp.ErrorCode); e != nil {
+		msg := ""
+		if resp.ErrorMessage != nil {
+			msg = *resp.ErrorMessage
+		}
+		fail("top-level error: %v (%s)", e, msg)
+	}
+	for _, t := range resp.Topics {
+		for _, p := range t.Partitions {
+			if e := kerr.ErrorForCode(p.ErrorCode); e != nil {
+				msg := ""
+				if p.ErrorMessage != nil {
+					msg = *p.ErrorMessage
+				}
+				fmt.Printf("result p%d REJECTED: %v (%s)\n", p.Partition, e, msg)
+			} else {
+				fmt.Printf("result p%d accepted\n", p.Partition)
+			}
+		}
+	}
+}
+
+func ids(s string) []int32 {
+	var out []int32
+	for _, x := range strings.Split(s, ",") {
+		if x != "" {
+			out = append(out, atoi32(x))
+		}
+	}
+	return out
 }
 
 func counts(m map[string]int) string {
