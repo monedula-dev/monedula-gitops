@@ -39,6 +39,10 @@ type watched struct {
 	inFlightFrom int
 	// layoutFailsFrom makes TopicLayout fail from that call on.
 	layoutFailsFrom int
+	// staleLayoutUntil makes TopicLayout calls 2..staleLayoutUntil return what
+	// the first call returned, like a broker whose metadata cache lags.
+	staleLayoutUntil int
+	firstLayout      []kafka.PartitionLayout
 }
 
 func watch(c *mock.Client) *watched { return &watched{Client: c, reads: map[string]int{}} }
@@ -63,7 +67,14 @@ func (w *watched) TopicLayout(ctx context.Context, topic string) ([]kafka.Partit
 	if w.layoutFailsFrom > 0 && w.reads["TopicLayout"] >= w.layoutFailsFrom {
 		return nil, errors.New("REQUEST_TIMED_OUT")
 	}
-	return w.Client.TopicLayout(ctx, topic)
+	if n := w.reads["TopicLayout"]; n > 1 && n <= w.staleLayoutUntil {
+		return w.firstLayout, nil
+	}
+	l, err := w.Client.TopicLayout(ctx, topic)
+	if w.reads["TopicLayout"] == 1 {
+		w.firstLayout = l
+	}
+	return l, err
 }
 
 func (w *watched) HasReassignmentInFlight(ctx context.Context, topic string) (bool, error) {
@@ -295,4 +306,33 @@ func TestCorrectLeavesSharedLeaderCountsAloneWhenTheReorderIsRejected(t *testing
 	_, err = Correct(context.Background(), c, "orders", racks, opt)
 	require.Error(t, err)
 	assert.Equal(t, map[int32]int{1: 2}, state.BrokerLeaders)
+}
+
+// Metadata reaches the brokers a moment after the controller accepts a
+// reorder, and the read-back may land on a broker that has not caught up.
+func TestCorrectWaitsForTheNewLayoutToShowInMetadata(t *testing.T) {
+	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+	w := watch(c)
+	w.staleLayoutUntil = 3
+	res, err := Correct(context.Background(), w, "orders", racks, fast())
+	require.NoError(t, err)
+	assert.Equal(t, OutcomeCorrected, res.Outcome)
+	assert.Empty(t, res.RereadError)
+	assert.Equal(t, map[string]int{"dc1": 1, "dc2": 1}, res.After.PreferredByRack)
+	assert.Equal(t, map[string]int{"dc1": 1, "dc2": 1}, res.After.LeadersByRack)
+	assert.Equal(t, 4, w.reads["TopicLayout"])
+}
+
+func TestCorrectDoesNotReportAStaleLayoutAsTheResult(t *testing.T) {
+	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+	w := watch(c)
+	w.staleLayoutUntil = 1000
+	opt := fast()
+	opt.Attempts = 3
+	res, err := Correct(context.Background(), w, "orders", racks, opt)
+	require.NoError(t, err, "the reorder holds")
+	assert.Equal(t, OutcomeCorrected, res.Outcome)
+	assert.Contains(t, res.RereadError, "not visible in metadata yet")
+	assert.Equal(t, res.Before, res.After, "stale counts are not presented as the outcome")
+	assert.Equal(t, 1+3, w.reads["TopicLayout"])
 }

@@ -3,6 +3,7 @@ package leaderdist
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/monedula-dev/monedula-gitops/internal/kafka"
@@ -291,13 +292,53 @@ func Correct(ctx context.Context, adm Admin, topic string, racks []string, opt O
 
 	if len(plan) > 0 || len(elect) > 0 {
 		// Only the layout can have changed; racks and constraint are reused.
-		layout, err := adm.TopicLayout(ctx, topic)
-		if err != nil {
-			res.RereadError = err.Error()
-			return res, nil
+		// The controller has the new layout, but the read goes to any broker
+		// and that broker's metadata may lag for a moment, so read until the
+		// change shows. A layout that still has the old replica order is never
+		// reported as the outcome.
+		wantLeaders := res.ElectionError == ""
+		for attempt := 1; ; attempt++ {
+			layout, err := adm.TopicLayout(ctx, topic)
+			if err != nil {
+				res.RereadError = err.Error()
+				return res, nil
+			}
+			reordered, led := applied(layout, plan, elect)
+			if reordered && (led || !wantLeaders || attempt >= opt.Attempts) {
+				in.Partitions = layout
+				res.After = Assess(in)
+				break
+			}
+			if attempt >= opt.Attempts {
+				res.RereadError = "the new replica order is not visible in metadata yet"
+				break
+			}
+			if serr := opt.Sleep(ctx, opt.Backoff); serr != nil {
+				res.RereadError = serr.Error()
+				break
+			}
 		}
-		in.Partitions = layout
-		res.After = Assess(in)
 	}
 	return res, nil
+}
+
+// applied reports whether layout shows the planned replica orders, and whether
+// every partition in elect is led by its preferred replica.
+func applied(layout []kafka.PartitionLayout, plan []kafka.PartitionAssignment, elect []int32) (reordered, led bool) {
+	byID := make(map[int32]kafka.PartitionLayout, len(layout))
+	for _, p := range layout {
+		byID[p.Partition] = p
+	}
+	reordered, led = true, true
+	for _, a := range plan {
+		if p, ok := byID[a.Partition]; !ok || !slices.Equal(p.Replicas, a.Replicas) {
+			reordered = false
+		}
+	}
+	for _, id := range elect {
+		if p, ok := byID[id]; !ok || len(p.Replicas) == 0 || p.Leader != p.Replicas[0] {
+			led = false
+		}
+	}
+	return reordered, led
 }
