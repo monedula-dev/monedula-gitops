@@ -33,14 +33,24 @@ var leaderReportTimeout = 2 * time.Minute
 //
 // ops are the operations the plan already holds. A topic one of them creates
 // or grows gets no finding: apply corrects such a topic itself afterwards, so
-// a finding would be stale by the time the run ends.
+// a finding would be stale by the time the run ends. That holds only for an
+// operation apply will carry out; one held back by a DetectOnly or ObserveOnly
+// mode leaves the finding in place.
 //
 // The cluster-wide reads (broker racks, reassignments in flight) are made once
 // and the live topics' configs are reused, so a topic costs one layout read.
 // The whole report has a deadline; when it runs out, the findings gathered so
 // far are returned. A failed cluster-wide read ends the report with one
 // warning: every topic would fail the same way.
-func leaderDistributionFindings(ctx context.Context, plan *pipeline.Plan, admin kafka.AdminClient, live []kafka.TopicState, ops []operations.Operation) []operations.Operation {
+func leaderDistributionFindings(ctx context.Context, plan *pipeline.Plan, admin kafka.AdminClient, live []kafka.TopicState, ops []operations.Operation) (findings []operations.Operation) {
+	// The report must never fail a diff, verify or apply: a panic in it is one
+	// warning and no findings.
+	defer func() {
+		if p := recover(); p != nil {
+			logger.Warn("leader distribution is not reported: the report failed", "error", fmt.Sprint(p))
+			findings = nil
+		}
+	}()
 	cl := plan.Clusters[plan.SelectedCluster]
 	if cl == nil {
 		return nil
@@ -62,7 +72,9 @@ func leaderDistributionFindings(ctx context.Context, plan *pipeline.Plan, admin 
 	}
 	corrected := map[string]bool{}
 	for _, o := range ops {
-		if o.Action == operations.CreateTopic || o.Action == operations.IncreasePartitions {
+		// A create or grow held back by the topic's mode is not applied, so
+		// nothing corrects the topic afterwards and the finding stays.
+		if (o.Action == operations.CreateTopic || o.Action == operations.IncreasePartitions) && !o.ReportOnly() {
 			corrected[o.Target] = true
 		}
 	}

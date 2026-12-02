@@ -283,3 +283,62 @@ func TestApplyExitCodeIgnoresALeaderSkewFinding(t *testing.T) {
 	}}}
 	assert.True(t, res.OK())
 }
+
+func TestLeaderFindingsKeepTheFindingWhenTheOperationIsNotApplied(t *testing.T) {
+	for _, tc := range []struct {
+		mode     string
+		suppress bool
+	}{
+		{"", true},
+		{operations.ModeEnforce, true},
+		{operations.ModeDetectOnly, false},
+		{operations.ModeObserveOnly, false},
+	} {
+		t.Run("mode "+tc.mode, func(t *testing.T) {
+			plan, k, live := reportFixture()
+			grow := operations.New(operations.IncreasePartitions)
+			grow.Target, grow.Mode = "skewed", tc.mode
+			got := leaderDistributionFindings(context.Background(), plan, k, live, []operations.Operation{grow})
+			if tc.suppress {
+				assert.Empty(t, got)
+			} else {
+				require.Len(t, got, 1)
+				assert.Equal(t, "skewed", got[0].Target)
+			}
+		})
+	}
+}
+
+// panicking panics on the first cluster-wide read.
+type panicking struct{ *kafkamock.Client }
+
+func (panicking) BrokerRacks(context.Context) (map[int32]string, error) { panic("probe panic") }
+
+func TestLeaderFindingsTurnAPanicIntoOneWarning(t *testing.T) {
+	buf := captureLog(t)
+	plan, k, live := reportFixture()
+	var got []operations.Operation
+	require.NotPanics(t, func() {
+		got = leaderDistributionFindings(context.Background(), plan, panicking{k}, live, nil)
+	})
+	assert.Empty(t, got)
+	assert.Equal(t, 1, warnings(buf))
+	assert.Contains(t, buf.String(), "probe panic")
+}
+
+func TestLeaderFindingsWarnAndContinueWhenTheMetadataShowsNoPartitions(t *testing.T) {
+	buf := captureLog(t)
+	plan, k, live := reportFixture()
+	live = append(live, kafka.TopicState{Name: "fresh", Partitions: 0, Config: map[string]string{leaderdist.ConstraintKey: reportConstraint}})
+	k.SetTopicLayout("fresh", nil)
+	fresh := &v1alpha1.KafkaTopic{}
+	fresh.Name, fresh.Namespace = "fresh", "default"
+	fresh.Spec.TopicName = "fresh"
+	plan.Topics = append([]*v1alpha1.KafkaTopic{fresh}, plan.Topics...)
+
+	got := leaderDistributionFindings(context.Background(), plan, k, live, nil)
+	require.Len(t, got, 1, "the other topics are still reported")
+	assert.Equal(t, "skewed", got[0].Target)
+	assert.Equal(t, 1, warnings(buf))
+	assert.Contains(t, buf.String(), "no partitions")
+}
