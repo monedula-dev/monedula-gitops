@@ -14,7 +14,9 @@ import (
 // Mode semantics (spec §16): drift on Enforce and DetectOnly resources counts
 // toward the exit-1 contract; ObserveOnly drift is rendered but is informational
 // and never fails the run. Informational findings (MirrorTopicProgressing) are
-// rendered but never count as drift. Operational errors (StateReadError: live
+// rendered but never count as drift: a mirror still being set up
+// (MirrorTopicProgressing) and skewed leader distribution
+// (LeaderDistributionSkewed, which the operator corrects). Operational errors (StateReadError: live
 // state could not be read) fail with exit 2 in every mode.
 func newVerifyCmd() *cobra.Command {
 	var f sharedFlags
@@ -38,7 +40,9 @@ func newVerifyCmd() *cobra.Command {
 			}
 			for _, op := range ops {
 				if operations.Informational(op.Action) {
-					continue // expected transient state (e.g. a mirror still being set up)
+					// Never drift: expected transient state (a mirror still being set
+					// up) or a leader distribution finding (the operator corrects it).
+					continue
 				}
 				if op.Mode != operations.ModeObserveOnly {
 					return &ExitError{Code: 1, Msg: ""}

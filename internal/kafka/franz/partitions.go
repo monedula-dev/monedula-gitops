@@ -295,16 +295,37 @@ func (c *Client) HasReassignmentInFlight(ctx context.Context, topic string) (boo
 	return inFlightFromResponse(topic, resp)
 }
 
+// TopicsWithReassignmentInFlight returns every topic with a partition being
+// reassigned, from the same cluster-wide request as HasReassignmentInFlight.
+func (c *Client) TopicsWithReassignmentInFlight(ctx context.Context) (map[string]bool, error) {
+	resp, err := buildListReassignmentsRequest().RequestWith(ctx, c.kgo)
+	if err != nil {
+		return nil, fmt.Errorf("listing partition reassignments: %w", err)
+	}
+	return inFlightTopicsFromResponse(resp)
+}
+
+// inFlightTopicsFromResponse returns the topics the response lists with at
+// least one partition being reassigned.
+func inFlightTopicsFromResponse(resp *kmsg.ListPartitionReassignmentsResponse) (map[string]bool, error) {
+	if err := kerr.ErrorForCode(resp.ErrorCode); err != nil {
+		return nil, fmt.Errorf("listing partition reassignments: %w%s", err, detail(resp.ErrorMessage))
+	}
+	out := map[string]bool{}
+	for _, t := range resp.Topics {
+		if len(t.Partitions) > 0 {
+			out[t.Topic] = true
+		}
+	}
+	return out, nil
+}
+
 // inFlightFromResponse reports whether the response lists the topic with at
 // least one partition being reassigned.
 func inFlightFromResponse(topic string, resp *kmsg.ListPartitionReassignmentsResponse) (bool, error) {
-	if err := kerr.ErrorForCode(resp.ErrorCode); err != nil {
-		return false, fmt.Errorf("listing partition reassignments: %w%s", err, detail(resp.ErrorMessage))
+	topics, err := inFlightTopicsFromResponse(resp)
+	if err != nil {
+		return false, err
 	}
-	for _, t := range resp.Topics {
-		if t.Topic == topic && len(t.Partitions) > 0 {
-			return true, nil
-		}
-	}
-	return false, nil
+	return topics[topic], nil
 }

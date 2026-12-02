@@ -152,6 +152,21 @@ func (c *Client) HasReassignmentInFlight(_ context.Context, topic string) (bool,
 	return c.inFlight[topic], nil
 }
 
+// TopicsWithReassignmentInFlight returns the topics seeded as having a
+// reassignment in flight.
+func (c *Client) TopicsWithReassignmentInFlight(_ context.Context) (map[string]bool, error) {
+	if err := c.failures[failKey("TopicsWithReassignmentInFlight", "")]; err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for t, v := range c.inFlight {
+		if v {
+			out[t] = true
+		}
+	}
+	return out, nil
+}
+
 // SetClusterAlterAllowed sets what CanAlterCluster reports. The default is
 // allowed.
 func (c *Client) SetClusterAlterAllowed(v bool) { c.alterDenied = !v }

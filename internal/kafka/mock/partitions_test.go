@@ -118,3 +118,20 @@ func TestMockPartitionFailureInjection(t *testing.T) {
 }
 
 var _ kafka.ClusterAuthorizer = (*Client)(nil)
+
+func TestTopicsWithReassignmentInFlight(t *testing.T) {
+	c := New(nil, nil)
+	got, err := c.TopicsWithReassignmentInFlight(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, got)
+
+	c.SetReassignmentInFlight("orders", true)
+	c.SetReassignmentInFlight("ledger", false)
+	got, err = c.TopicsWithReassignmentInFlight(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"orders": true}, got)
+
+	c.FailOn("TopicsWithReassignmentInFlight", "", errors.New("CLUSTER_AUTHORIZATION_FAILED"))
+	_, err = c.TopicsWithReassignmentInFlight(context.Background())
+	require.ErrorContains(t, err, "CLUSTER_AUTHORIZATION_FAILED")
+}

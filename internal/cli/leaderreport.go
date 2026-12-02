@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/monedula-dev/monedula-gitops/internal/kafka"
 	"github.com/monedula-dev/monedula-gitops/internal/leaderdist"
@@ -20,12 +21,26 @@ func rackCountsText(racks []string, counts map[string]int) string {
 	return strings.Join(parts, " ")
 }
 
+// leaderReportTimeout bounds the whole leader skew report. It is a variable so
+// tests can shorten it.
+var leaderReportTimeout = 2 * time.Minute
+
 // leaderDistributionFindings returns one informational finding per declared
 // topic whose preferred leaders are skewed across the racks of the selected
 // cluster. It only reads. A topic that cannot be judged (skipped, a
 // reassignment in flight, a failed read) yields no finding: this report must
 // never fail a diff or a verify.
-func leaderDistributionFindings(ctx context.Context, plan *pipeline.Plan, admin kafka.AdminClient, live []kafka.TopicState) []operations.Operation {
+//
+// ops are the operations the plan already holds. A topic one of them creates
+// or grows gets no finding: apply corrects such a topic itself afterwards, so
+// a finding would be stale by the time the run ends.
+//
+// The cluster-wide reads (broker racks, reassignments in flight) are made once
+// and the live topics' configs are reused, so a topic costs one layout read.
+// The whole report has a deadline; when it runs out, the findings gathered so
+// far are returned. A failed cluster-wide read ends the report with one
+// warning: every topic would fail the same way.
+func leaderDistributionFindings(ctx context.Context, plan *pipeline.Plan, admin kafka.AdminClient, live []kafka.TopicState, ops []operations.Operation) []operations.Operation {
 	cl := plan.Clusters[plan.SelectedCluster]
 	if cl == nil {
 		return nil
@@ -38,24 +53,63 @@ func leaderDistributionFindings(ctx context.Context, plan *pipeline.Plan, admin 
 	if !ok {
 		return nil
 	}
-	exists := map[string]bool{}
+	ctx, cancel := context.WithTimeout(ctx, leaderReportTimeout)
+	defer cancel()
+
+	liveByName := map[string]kafka.TopicState{}
 	for _, t := range live {
-		exists[t.Name] = true
+		liveByName[t.Name] = t
 	}
+	corrected := map[string]bool{}
+	for _, o := range ops {
+		if o.Action == operations.CreateTopic || o.Action == operations.IncreasePartitions {
+			corrected[o.Target] = true
+		}
+	}
+	expired := func() bool {
+		if ctx.Err() == nil {
+			return false
+		}
+		logger.Warn("leader distribution report stopped before every topic was read: deadline reached", "deadline", leaderReportTimeout.String(), "error", ctx.Err())
+		return true
+	}
+
 	brokerRacks, err := adm.BrokerRacks(ctx)
 	if err != nil {
-		logger.Warn("leader distribution is not reported: broker racks could not be read", "error", err)
+		if !expired() {
+			logger.Warn("leader distribution is not reported: broker racks could not be read", "error", err)
+		}
+		return nil
+	}
+	inFlight, err := adm.TopicsWithReassignmentInFlight(ctx)
+	if err != nil {
+		if !expired() {
+			logger.Warn("leader distribution is not reported: reassignments in flight could not be listed", "error", err)
+		}
 		return nil
 	}
 
-	var ops []operations.Operation
+	var out []operations.Operation
 	for _, t := range plan.Topics {
 		name := t.ResolvedTopicName()
-		if !t.LeaderDistributionEnabled() || !exists[name] {
+		lt, exists := liveByName[name]
+		if !t.LeaderDistributionEnabled() || !exists || corrected[name] {
 			continue
 		}
-		obs, err := leaderdist.Observe(ctx, adm, name, racks, brokerRacks)
+		if expired() {
+			break
+		}
+		busy := inFlight[name]
+		known := leaderdist.Known{BrokerRacks: brokerRacks, InFlight: &busy}
+		if lt.Config != nil {
+			c := lt.Config[leaderdist.ConstraintKey]
+			known.Constraint = &c
+		}
+		obs, err := leaderdist.ObserveWith(ctx, adm, name, racks, known)
 		if err != nil {
+			if expired() {
+				break
+			}
 			logger.Warn("leader distribution is not reported for a topic", "topic", name, "error", err)
 			continue
 		}
@@ -65,15 +119,16 @@ func leaderDistributionFindings(ctx context.Context, plan *pipeline.Plan, admin 
 		counts := rackCountsText(racks, obs.Assessment.PreferredByRack)
 		op := operations.New(operations.LeaderDistributionSkewed)
 		op.Kind, op.Namespace, op.Name, op.Target = "KafkaTopic", t.Namespace, t.Name, name
-		op.Field = "preferredLeadersByRack"
-		op.From = counts
 		if t.Spec.Reconciliation != nil {
 			op.Mode = t.Spec.Reconciliation.Mode
 		}
-		op.Message = fmt.Sprintf("preferred leaders are not spread evenly across the racks (%s); %d partition(s) to flip. The operator corrects this; apply does so only for topics it creates or grows",
+		// No Field, From or To: like the mirror findings, this one carries its
+		// facts in the message, and the renderers print a field as
+		// "[field=... from -> to]".
+		op.Message = fmt.Sprintf("preferred leaders are not spread evenly across the racks (%s); %d partition(s) to flip; the operator corrects this, while the CLI corrects only topics it creates or grows",
 			counts, obs.Flips)
-		ops = append(ops, op)
+		out = append(out, op)
 	}
-	sort.SliceStable(ops, func(i, j int) bool { return ops[i].Target < ops[j].Target })
-	return ops
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Target < out[j].Target })
+	return out
 }

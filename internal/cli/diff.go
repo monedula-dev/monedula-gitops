@@ -36,6 +36,11 @@ func newDiffCmd() *cobra.Command {
 	return cmd
 }
 
+// liveClientBuilder builds the live Kafka client of the selected cluster. It is
+// a variable only so a test can run the commands against a programmatic mock;
+// the file-seeded mock cannot hold partition layouts.
+var liveClientBuilder = buildLiveClient
+
 // computeOps runs the shared build -> live -> compute path used by diff, verify,
 // and apply. It validates the output format, builds the plan (errors -> exit 2),
 // resolves the live Kafka + Schema Registry clients (bundled in clients), and
@@ -64,7 +69,7 @@ func computeOps(ctx context.Context, f *sharedFlags, requireClusters bool, rotat
 	}
 
 	logger.Debug("connecting to cluster", "cluster", plan.SelectedCluster)
-	client, cleanup, err := buildLiveClient(plan, f.clusterConfigFiles)
+	client, cleanup, err := liveClientBuilder(plan, f.clusterConfigFiles)
 	if err != nil {
 		return plan, clients, cleanup, nil, err
 	}
@@ -310,8 +315,9 @@ func computeOps(ctx context.Context, f *sharedFlags, requireClusters bool, rotat
 		diff.Live{Topics: liveTopics, ACLs: liveACLs(liveACLStates), Schemas: liveSchemas, Quotas: liveQuotas, ScramCredentials: liveScram, SupersededSchemas: superseded, RoleBindings: liveRoleBindings, GlobalCompatibility: globalCompat, Mirrors: liveMirrors},
 	)
 	// Leader skew across the declared racks, as informational findings. Only
-	// read when the cluster declares racks; never fails the run.
-	ops = append(ops, leaderDistributionFindings(ctx, plan, client, liveTopics)...)
+	// read when the cluster declares racks; never fails the run. Topics this
+	// plan creates or grows get none: apply corrects those itself.
+	ops = append(ops, leaderDistributionFindings(ctx, plan, client, liveTopics, ops)...)
 	logger.Info("computed operations", "cluster", plan.SelectedCluster, "count", len(ops))
 	return plan, clients, cleanup, ops, nil
 }

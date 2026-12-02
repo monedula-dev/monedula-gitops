@@ -117,7 +117,10 @@ func (o Options) withDefaults() Options {
 // observeTopic reads everything the planner needs. The cluster-wide part
 // comes from cluster when the caller supplied it; otherwise the broker racks
 // are read, and the leader counts too when withLeaders is set.
-func observeTopic(ctx context.Context, adm Admin, topic string, racks []string, cluster *ClusterState, withLeaders bool) (Input, error) {
+//
+// constraint is the topic's placement constraint when the caller already
+// holds it; nil makes observeTopic read the topic's config.
+func observeTopic(ctx context.Context, adm Admin, topic string, racks []string, cluster *ClusterState, withLeaders bool, constraint *string) (Input, error) {
 	in := Input{Racks: racks}
 	var err error
 	if cluster != nil {
@@ -132,6 +135,10 @@ func observeTopic(ctx context.Context, adm Admin, topic string, racks []string, 
 		if in.BrokerLeaders, err = adm.LeaderCounts(ctx); err != nil {
 			return in, err
 		}
+	}
+	if constraint != nil {
+		in.Constraint = *constraint
+		return in, nil
 	}
 	entries, err := adm.DescribeTopicConfigs(ctx, topic)
 	if err != nil {
@@ -216,7 +223,7 @@ func Correct(ctx context.Context, adm Admin, topic string, racks []string, opt O
 
 	var in Input
 	for attempt := 1; ; attempt++ {
-		in, err = observeTopic(ctx, adm, topic, racks, opt.Cluster, true)
+		in, err = observeTopic(ctx, adm, topic, racks, opt.Cluster, true, nil)
 		if err == nil {
 			err = settled(in, opt.MinPartitions)
 		}

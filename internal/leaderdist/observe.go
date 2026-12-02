@@ -25,23 +25,46 @@ type Observation struct {
 	Drifted []int32
 }
 
+// Known is what a caller that looks at many topics has already read. A nil
+// field is read by ObserveWith.
+type Known struct {
+	// BrokerRacks is broker id -> rack.
+	BrokerRacks map[int32]string
+	// Constraint is the value of the topic's placement constraint config,
+	// "" when the topic has none.
+	Constraint *string
+	// InFlight is whether the topic has a reassignment in flight.
+	InFlight *bool
+}
+
 // Observe reads the state of one topic and changes nothing. brokerRacks may
 // carry the broker racks a caller already read; nil makes Observe read them.
 // Cluster-wide leader counts are never read: they only break ties between
 // brokers of one rack, which does not change how many partitions flip.
 func Observe(ctx context.Context, adm Admin, topic string, racks []string, brokerRacks map[int32]string) (Observation, error) {
-	busy, err := adm.HasReassignmentInFlight(ctx, topic)
-	if err != nil {
-		return Observation{}, fmt.Errorf("checking reassignments of topic %q: %w", topic, err)
+	return ObserveWith(ctx, adm, topic, racks, Known{BrokerRacks: brokerRacks})
+}
+
+// ObserveWith is Observe for a caller that already holds some of what it
+// reads: it reads only what known leaves nil.
+func ObserveWith(ctx context.Context, adm Admin, topic string, racks []string, known Known) (Observation, error) {
+	busy := false
+	if known.InFlight != nil {
+		busy = *known.InFlight
+	} else {
+		var err error
+		if busy, err = adm.HasReassignmentInFlight(ctx, topic); err != nil {
+			return Observation{}, fmt.Errorf("checking reassignments of topic %q: %w", topic, err)
+		}
 	}
 	if busy {
 		return Observation{InFlight: true}, nil
 	}
 	var cluster *ClusterState
-	if brokerRacks != nil {
-		cluster = &ClusterState{BrokerRacks: brokerRacks, BrokerLeaders: map[int32]int{}}
+	if known.BrokerRacks != nil {
+		cluster = &ClusterState{BrokerRacks: known.BrokerRacks, BrokerLeaders: map[int32]int{}}
 	}
-	in, err := observeTopic(ctx, adm, topic, racks, cluster, false)
+	in, err := observeTopic(ctx, adm, topic, racks, cluster, false, known.Constraint)
 	if err != nil {
 		return Observation{}, fmt.Errorf("reading the layout of topic %q: %w", topic, err)
 	}

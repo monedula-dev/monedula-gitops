@@ -96,3 +96,49 @@ func TestObserveReadsRacksItselfButNeverTheClusterLeaders(t *testing.T) {
 	assert.Equal(t, 1, w.reads["BrokerRacks"])
 	assert.Zero(t, w.reads["LeaderCounts"])
 }
+
+func TestObserveWithUsesWhatTheCallerKnows(t *testing.T) {
+	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+	w := watch(c)
+	constraint, inFlight := plainConstraint, false
+	obs, err := ObserveWith(context.Background(), w, "orders", racks,
+		Known{BrokerRacks: twoRacks, Constraint: &constraint, InFlight: &inFlight})
+	require.NoError(t, err)
+	assert.Equal(t, 1, obs.Flips)
+	assert.Zero(t, w.reads["BrokerRacks"])
+	assert.Zero(t, w.reads["HasReassignmentInFlight"])
+	assert.Zero(t, w.reads["DescribeTopicConfigs"])
+	assert.Zero(t, w.reads["LeaderCounts"])
+	assert.Equal(t, 1, w.reads["TopicLayout"])
+}
+
+func TestObserveWithReadsWhatItIsNotGiven(t *testing.T) {
+	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+	w := watch(c)
+	obs, err := ObserveWith(context.Background(), w, "orders", racks, Known{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, obs.Flips)
+	assert.Equal(t, 1, w.reads["BrokerRacks"])
+	assert.Equal(t, 1, w.reads["HasReassignmentInFlight"])
+	assert.Equal(t, 1, w.reads["DescribeTopicConfigs"])
+}
+
+func TestObserveWithKnownInFlightStopsBeforeAnyRead(t *testing.T) {
+	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+	w := watch(c)
+	busy := true
+	obs, err := ObserveWith(context.Background(), w, "orders", racks, Known{InFlight: &busy})
+	require.NoError(t, err)
+	assert.True(t, obs.InFlight)
+	assert.Zero(t, w.reads["TopicLayout"])
+}
+
+func TestObserveWithAKnownEmptyConstraintIsNotReadAgain(t *testing.T) {
+	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+	w := watch(c)
+	none := ""
+	obs, err := ObserveWith(context.Background(), w, "orders", racks, Known{BrokerRacks: twoRacks, Constraint: &none})
+	require.NoError(t, err)
+	assert.Equal(t, SkipNoConstraint, obs.Assessment.SkipReason)
+	assert.Zero(t, w.reads["DescribeTopicConfigs"])
+}
