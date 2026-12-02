@@ -15,7 +15,7 @@ const (
 	observerConstraint = `{"observerPromotionPolicy":"under-min-isr","version":2,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":2,"constraints":{"rack":"dc2"}}],"observers":[{"count":1,"constraints":{"rack":"dc1"}},{"count":1,"constraints":{"rack":"dc2"}}]}`
 )
 
-var twoRacks = map[int32]string{1: "dc1", 2: "dc1", 3: "dc1", 4: "dc2", 5: "dc2", 6: "dc2"}
+var twoRacks = map[int32]string{1: "dc1", 2: "dc1", 3: "dc1", 4: "dc2", 5: "dc2", 6: "dc2", 8: "", 9: ""}
 
 func part(id int32, replicas ...int32) kafka.PartitionLayout {
 	return kafka.PartitionLayout{Partition: id, Leader: replicas[0], Replicas: replicas, ISR: replicas}
@@ -254,6 +254,11 @@ func TestSkipRules(t *testing.T) {
 		{"more replicas than the constraint places (a reassignment's union set)",
 			input(plainConstraint, part(0, 1, 2, 4, 5, 3)), SkipLayoutMismatch},
 		{"fewer replicas than the constraint places", input(plainConstraint, part(0, 1, 2, 4)), SkipLayoutMismatch},
+		{"a replica sits on a broker that is not registered", func() Input {
+			in := input(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+			in.BrokerRacks = map[int32]string{1: "dc1", 2: "dc1", 4: "dc2"} // broker 5 is gone
+			return in
+		}(), SkipBrokerOffline},
 		{"one bad partition among good ones",
 			input(observerConstraint, obsPart(0, []int32{3, 6}, 1, 2, 4, 5, 3, 6), obsPart(1, []int32{3}, 1, 2, 4, 5, 3, 6)), SkipLayoutMismatch},
 	}
@@ -265,6 +270,12 @@ func TestSkipRules(t *testing.T) {
 			assert.Empty(t, Plan(tc.in))
 		})
 	}
+}
+
+func TestBrokerWithoutARackIsNotOffline(t *testing.T) {
+	in := input(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+	in.BrokerRacks = map[int32]string{1: "dc1", 2: "", 4: "dc2", 5: "dc2"}
+	assert.NotEqual(t, SkipBrokerOffline, Assess(in).SkipReason)
 }
 
 func TestSkipsUnusableRacks(t *testing.T) {
