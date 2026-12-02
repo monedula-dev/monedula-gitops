@@ -18,6 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that already sets `spec.replicationFactor` reports `ValidationFailed` once its cluster declares
   `replicaPlacement` and is not reconciled (for a mirror topic that includes health reporting) until
   the field is removed from the resource.
+- **Leader distribution across racks (CLI):** new `KafkaCluster` field
+  `spec.defaults.replicaPlacement.leaderDistribution.racks` (at least two distinct racks). With a
+  placement constraint, Confluent Server puts every preferred leader in the rack listed first. When
+  the racks are declared, `apply` spreads the preferred leaders of each topic it creates or adds
+  partitions to evenly across them and runs a preferred-leader election. It only reorders replicas
+  within a partition and never moves data. Topics with observers are supported: observers are kept
+  as they are and never become leaders (this relies on a Confluent tagged field that is covered by
+  a CI job per supported Confluent Server line). A topic opts out with
+  `spec.leaderDistribution.enabled: false`. A topic whose layout does not match its placement
+  constraint is skipped, and `apply` prints the reason. A failure in this step is reported and does
+  not fail the run. It needs the cluster-level `Alter` permission. Only topics changed by the run
+  are corrected; continuous correction, the operator, `diff` and `verify` reporting, status and the
+  `doctor` check are not part of this release.
 
 ## [1.1.0] - 2026-11-11
 

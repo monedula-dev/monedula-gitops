@@ -5,6 +5,13 @@
 # replication, so it never sends a replication factor to this cluster:
 # defaults.replicationFactor is not allowed here, and topics and mirror topics
 # that reference this cluster must omit spec.replicationFactor.
+#
+# leaderDistribution is optional. With it, `apply` spreads the preferred leaders
+# of each topic it created or added partitions to across the listed racks, and
+# runs a preferred-leader election. It only reorders replicas within a partition
+# and never moves data; observers are kept. Topics whose layout does not match
+# the placement constraint are skipped, with the reason printed. Requires the
+# cluster-level Alter permission. Nothing is corrected continuously yet.
 apiVersion: gitops.monedula.dev/v1alpha1
 kind: KafkaCluster
 metadata:
@@ -15,3 +22,7 @@ spec:
   defaults:
     replicaPlacement:
       constraints: BrokerDefault
+      # Optional: spread each topic's preferred leaders over these racks. Names
+      # are broker.rack values; at least two, all distinct.
+      leaderDistribution:
+        racks: [dc1, dc2]
