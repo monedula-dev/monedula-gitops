@@ -2,6 +2,7 @@ package matrix
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,7 +36,7 @@ func TestCellsLoad(t *testing.T) {
 		}
 		for _, capability := range c.Capabilities {
 			assert.Contains(t,
-				[]string{CapTopics, CapACLs, CapQuotas, CapSCRAM, CapSchemaRegistry, CapMDS, CapClusterLinking},
+				[]string{CapTopics, CapACLs, CapQuotas, CapSCRAM, CapSchemaRegistry, CapMDS, CapClusterLinking, CapReplicaPlacement},
 				capability, "cell %q has unknown capability %q", c.ID, capability)
 		}
 		for _, overlay := range c.Overlays {
@@ -51,7 +52,7 @@ func TestCellsLoad(t *testing.T) {
 		// Any other value isn't a typo that fails loudly:
 		// every one of those tests would just skip, go test would exit 0, and the
 		// cell would report a green PASS while running zero of its scenarios.
-		assert.Contains(t, []string{"", "auth-mds", "cluster-link"}, c.Profile,
+		assert.Contains(t, []string{"", "auth-mds", "cluster-link", "multi-rack"}, c.Profile,
 			"cell %q has profile %q, which no e2e runner test recognises — it would silently skip every profile-gated scenario for this cell instead of failing", c.ID, c.Profile)
 	}
 }
@@ -159,4 +160,45 @@ func TestClusterLinkProfileHasACell(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "no e2e cell provides the cluster-link profile")
+}
+
+// The multi-rack profile is reachable only through a cell that names it.
+func TestMultiRackProfileHasCell(t *testing.T) {
+	found := false
+	for _, c := range ForTier(TierE2E) {
+		if c.Profile == "multi-rack" && c.Supports(CapReplicaPlacement) {
+			found = true
+		}
+	}
+	assert.True(t, found, "no e2e cell provides the multi-rack profile")
+}
+
+func imageTag(image string) string {
+	return image[strings.LastIndex(image, ":")+1:]
+}
+
+// Leader distribution on topics with observers depends on an undocumented
+// Confluent Server wire field (tagged field 10000, see
+// internal/kafka/franz/observers.go). Every Confluent Platform version the
+// matrix claims to support must therefore also run the multi-rack scenarios on
+// the matching cp-server image. Adding a Confluent line without its multi-rack
+// cell fails here, so the field is re-verified before the version ships.
+func TestEveryConfluentLineHasAMultiRackCell(t *testing.T) {
+	rack := map[string]string{}
+	for _, c := range Cells() {
+		if c.Profile == "multi-rack" {
+			assert.True(t, strings.HasPrefix(c.Image, "confluentinc/cp-server:"),
+				"cell %q: the multi-rack profile needs a cp-server image, got %q", c.ID, c.Image)
+			assert.True(t, c.InTier(TierE2E), "cell %q must be in the e2e tier", c.ID)
+			rack[imageTag(c.Image)] = c.ID
+		}
+	}
+	for _, c := range Cells() {
+		if c.Family != FamilyConfluent || c.Profile != "" {
+			continue
+		}
+		assert.Contains(t, rack, imageTag(c.Image),
+			"cell %q supports Confluent Platform %s, but no multi-rack cell runs cp-server:%s",
+			c.ID, imageTag(c.Image), imageTag(c.Image))
+	}
 }

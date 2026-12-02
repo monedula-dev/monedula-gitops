@@ -39,6 +39,7 @@ func TestScenarioRequiresAreSatisfiable(t *testing.T) {
 		matrix.CapSchemaRegistry,
 		matrix.CapMDS,
 		matrix.CapClusterLinking,
+		matrix.CapReplicaPlacement,
 	}
 
 	totalRequirements := 0

@@ -11,7 +11,7 @@ import (
 )
 
 func TestTierJSONIsCompactArray(t *testing.T) {
-	got, err := tierJSON(matrix.TierIntegration)
+	got, err := tierJSON(matrix.TierIntegration, "")
 	require.NoError(t, err)
 
 	assert.True(t, strings.HasPrefix(got, `["`), "want a JSON array, got %q", got)
@@ -21,7 +21,7 @@ func TestTierJSONIsCompactArray(t *testing.T) {
 }
 
 func TestTierJSONUnknownTierErrors(t *testing.T) {
-	_, err := tierJSON("nonsense")
+	_, err := tierJSON("nonsense", "")
 	require.Error(t, err)
 }
 
@@ -55,4 +55,15 @@ func TestSpliceBlockIsIdempotent(t *testing.T) {
 	twice, err := spliceBlock(once, "fresh")
 	require.NoError(t, err)
 	assert.Equal(t, once, twice)
+}
+
+func TestTierJSONFiltersByProfile(t *testing.T) {
+	got, err := tierJSON(matrix.TierE2E, "multi-rack")
+	require.NoError(t, err)
+	assert.Contains(t, got, `"cp-8.3-rack"`)
+	assert.NotContains(t, got, `"cp-8.3"`+",")
+	assert.NotContains(t, got, `"cp-8.3-link"`)
+
+	_, err = tierJSON(matrix.TierE2E, "nonsense")
+	require.Error(t, err)
 }
