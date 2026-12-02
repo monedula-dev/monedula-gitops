@@ -35,9 +35,9 @@ func (d *ClusterDefaults) HasLeaderDistribution() bool {
 	return d != nil && d.ReplicaPlacement != nil && d.ReplicaPlacement.LeaderDistribution != nil
 }
 
-// DefaultLeaderDistributionSettleTime is used when settleTime is omitted. One
-// self-healing operation of Self-Balancing Clusters ran for 10 to 12 minutes
-// and started up to 17 minutes after its trigger.
+// DefaultLeaderDistributionSettleTime is used when settleTime is omitted. It is
+// long enough for a Self-Balancing Clusters operation to finish before the
+// operator looks again.
 const DefaultLeaderDistributionSettleTime = 30 * time.Minute
 
 // LeaderDistributionSettleTime returns how long a skew must persist before the

@@ -142,3 +142,9 @@ func TestObserveWithAKnownEmptyConstraintIsNotReadAgain(t *testing.T) {
 	assert.Equal(t, SkipNoConstraint, obs.Assessment.SkipReason)
 	assert.Zero(t, w.reads["DescribeTopicConfigs"])
 }
+
+func TestObserveRefusesALayoutWithNoPartitions(t *testing.T) {
+	c := cluster(plainConstraint)
+	_, err := Observe(context.Background(), c, "orders", racks, nil)
+	require.ErrorContains(t, err, `metadata shows no partitions for topic "orders"`)
+}

@@ -326,10 +326,12 @@ type LeaderDistribution struct {
 	// +listType=set
 	Racks []string `json:"racks"`
 	// settleTime is how long a skew must persist before the operator corrects
-	// it, so that a rebalance still in progress is left alone. Default 30m.
-	// The CLI does not use it.
+	// it, so that a rebalance still in progress is left alone. A Go duration
+	// from the units ns, us, ms, s, m and h, such as 45m or 1h30m; zero is
+	// written 0s. Default 30m. The CLI does not use it.
 	// +kubebuilder:validation:Type=string
-	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:Pattern=`^([0-9]{1,5}(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	SettleTime *metav1.Duration `json:"settleTime,omitempty"`
 }
 
@@ -465,15 +467,15 @@ type DriftStatus struct {
 	Fields   []string `json:"fields,omitempty"`
 }
 
-// TopicLeaderDistributionStatus is what the operator observed and did about
-// the spread of preferred leaders across the declared racks.
+// TopicLeaderDistributionStatus holds what the operator observed and did about
+// the spread of preferred leaders across the racks the cluster declares.
 type TopicLeaderDistributionStatus struct {
 	// preferredLeadersByRack counts first replicas per declared rack.
 	PreferredLeadersByRack map[string]int32 `json:"preferredLeadersByRack,omitempty"`
 	// leadersByRack counts current leaders per declared rack.
 	LeadersByRack map[string]int32 `json:"leadersByRack,omitempty"`
 	// skewedSince is when the current skew was first observed. Cleared when
-	// the topic is balanced or corrected.
+	// the topic is balanced, corrected or under reassignment.
 	SkewedSince *metav1.Time `json:"skewedSince,omitempty"`
 	// corrections are the times of recent corrections, oldest first. Entries
 	// older than 24 hours are dropped.

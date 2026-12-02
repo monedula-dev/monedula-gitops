@@ -633,9 +633,11 @@ spec:
                           settleTime:
                             description: |-
                               settleTime is how long a skew must persist before the operator corrects
-                              it, so that a rebalance still in progress is left alone. Default 30m.
-                              The CLI does not use it.
-                            pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                              it, so that a rebalance still in progress is left alone. A Go duration
+                              from the units ns, us, ms, s, m and h, such as 45m or 1h30m; zero is
+                              written 0s. Default 30m. The CLI does not use it.
+                            maxLength: 32
+                            pattern: ^([0-9]{1,5}(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                             type: string
                         required:
                         - racks

@@ -128,7 +128,7 @@ func TestLeaderDistributionPausesAFlappingTopic(t *testing.T) {
 	assert.Empty(t, k.Calls())
 }
 
-func TestLeaderDistributionDefersToAReassignmentInFlight(t *testing.T) {
+func TestLeaderDistributionDefersToAReassignmentInFlightAndRestartsTheSettleTime(t *testing.T) {
 	k, topic, cluster := ldFixture()
 	k.SetReassignmentInFlight("orders", true)
 	prev := v1alpha1.KafkaTopicStatus{LeaderDistribution: &v1alpha1.TopicLeaderDistributionStatus{
@@ -137,8 +137,8 @@ func TestLeaderDistributionDefersToAReassignmentInFlight(t *testing.T) {
 	}}
 	st, out := ldRun(t, k, topic, cluster, &prev, ldNow, true)
 	assert.Equal(t, leaderdist.ReasonSkewed, ldCond(t, st).Reason)
-	assert.Equal(t, time.Minute, out.RequeueAfter)
-	assert.Equal(t, ldNow.Add(-2*time.Hour), st.LeaderDistribution.SkewedSince.Time)
+	assert.Equal(t, leaderdist.InFlightRecheck, out.RequeueAfter)
+	assert.Nil(t, st.LeaderDistribution.SkewedSince, "the layout after a reassignment is a new one, so the settle time starts over")
 	assert.Empty(t, k.Calls())
 }
 
@@ -194,6 +194,18 @@ func TestLeaderDistributionKeepsItsStateWhenTheReadFails(t *testing.T) {
 	st2, _ := ldRun(t, k, topic, cluster, &st1, ldNow.Add(5*time.Minute), true)
 	assert.Equal(t, leaderdist.ReasonFailed, ldCond(t, st2).Reason)
 	assert.Equal(t, ldNow, st2.LeaderDistribution.SkewedSince.Time, "one failed read must not restart the settle clock")
+}
+
+func TestLeaderDistributionKeepsItsStateWhenTheMetadataShowsNoPartitions(t *testing.T) {
+	k, topic, cluster := ldFixture()
+	st1, _ := ldRun(t, k, topic, cluster, nil, ldNow, true)
+	k.SetTopicLayout("orders", nil)
+	st2, _ := ldRun(t, k, topic, cluster, &st1, ldNow.Add(5*time.Minute), true)
+	c := ldCond(t, st2)
+	assert.Equal(t, leaderdist.ReasonFailed, c.Reason)
+	assert.Contains(t, c.Message, "no partitions")
+	assert.Equal(t, ldNow, st2.LeaderDistribution.SkewedSince.Time, "an empty layout must not clear the settle clock")
+	assert.Equal(t, st1.LeaderDistribution.PreferredLeadersByRack, st2.LeaderDistribution.PreferredLeadersByRack)
 }
 
 func TestLeaderDistributionElectsDriftedLeadersAtOnce(t *testing.T) {
@@ -307,10 +319,9 @@ func TestLeaderDistributionADeferredCorrectionRecordsNothing(t *testing.T) {
 	prev := ldSkewedPrev()
 	st, out := ldRunCarried(t, h, topic, cluster, prev, ldNow, true)
 	assert.Equal(t, leaderdist.ReasonSkewed, ldCond(t, st).Reason)
-	assert.Equal(t, time.Minute, out.RequeueAfter)
+	assert.Equal(t, leaderdist.InFlightRecheck, out.RequeueAfter)
 	assert.Empty(t, st.LeaderDistribution.Corrections, "a deferral is not a correction")
-	require.NotNil(t, st.LeaderDistribution.SkewedSince)
-	assert.Equal(t, ldNow.Add(-2*time.Hour), st.LeaderDistribution.SkewedSince.Time, "the clock keeps running")
+	assert.Nil(t, st.LeaderDistribution.SkewedSince, "a reassignment found in flight restarts the settle time")
 	assert.Empty(t, k.Calls())
 }
 

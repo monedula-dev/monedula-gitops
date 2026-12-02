@@ -367,8 +367,8 @@ spec:
                 type: string
               leaderDistribution:
                 description: |-
-                  TopicLeaderDistributionStatus is what the operator observed and did about
-                  the spread of preferred leaders across the declared racks.
+                  TopicLeaderDistributionStatus holds what the operator observed and did about
+                  the spread of preferred leaders across the racks the cluster declares.
                 properties:
                   corrections:
                     description: |-
@@ -401,7 +401,7 @@ spec:
                   skewedSince:
                     description: |-
                       skewedSince is when the current skew was first observed. Cleared when
-                      the topic is balanced or corrected.
+                      the topic is balanced, corrected or under reassignment.
                     format: date-time
                     type: string
                 type: object

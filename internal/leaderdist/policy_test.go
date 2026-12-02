@@ -70,14 +70,14 @@ func TestDecide(t *testing.T) {
 			wantAction: ActionNone, wantReason: ReasonSkewed, wantSince: at(-2 * time.Hour),
 		},
 		{
-			name:       "in flight waits and keeps the clock",
+			name:       "in flight waits and clears the clock",
 			in:         policy(Observation{InFlight: true}, State{Fingerprint: fp, SkewedSince: at(-2 * time.Hour)}),
-			wantAction: ActionNone, wantReason: ReasonSkewed, wantSince: at(-2 * time.Hour), wantRequeue: time.Minute,
+			wantAction: ActionNone, wantReason: ReasonSkewed, wantSince: nil, wantRequeue: InFlightRecheck,
 		},
 		{
 			name:       "in flight without a clock does not start one",
 			in:         policy(Observation{InFlight: true}, State{Fingerprint: fp}),
-			wantAction: ActionNone, wantReason: ReasonSkewed, wantSince: nil, wantRequeue: time.Minute,
+			wantAction: ActionNone, wantReason: ReasonSkewed, wantSince: nil, wantRequeue: InFlightRecheck,
 		},
 		{
 			name: "a correction exactly one window old no longer counts",
@@ -207,6 +207,31 @@ func TestDecideInFlightThenSkewedStartsTheClockOnTheSkewedPass(t *testing.T) {
 	assert.Equal(t, ReasonSkewed, second.Reason)
 	require.NotNil(t, second.State.SkewedSince)
 	assert.Equal(t, in.Now, *second.State.SkewedSince)
+}
+
+func TestDecideSkewedThenInFlightThenSkewedRestartsTheSettleTime(t *testing.T) {
+	fp := "dc1,dc2|30m0s"
+	busy := Decide(policy(Observation{InFlight: true}, State{Fingerprint: fp, SkewedSince: at(-2 * time.Hour)}))
+	require.Nil(t, busy.State.SkewedSince)
+	in := policy(skewed(), busy.State)
+	in.Now = t0.Add(45 * time.Minute)
+	d := Decide(in)
+	assert.Equal(t, ActionNone, d.Action)
+	assert.Equal(t, ReasonSkewed, d.Reason)
+	require.NotNil(t, d.State.SkewedSince)
+	assert.Equal(t, in.Now, *d.State.SkewedSince)
+}
+
+func TestDecideClampsCorrectionsDatedInTheFuture(t *testing.T) {
+	fp := "dc1,dc2|30m0s"
+	future := []time.Time{t0.Add(5 * time.Hour), t0.Add(6 * time.Hour), t0.Add(7 * time.Hour)}
+	d := Decide(policy(skewed(), State{Fingerprint: fp, SkewedSince: at(-2 * time.Hour), Corrections: future}))
+	assert.Equal(t, ReasonContested, d.Reason)
+	assert.LessOrEqual(t, d.RequeueAfter, CorrectionWindow)
+	require.Len(t, d.State.Corrections, 3)
+	for _, c := range d.State.Corrections {
+		assert.False(t, c.After(t0), "%v is later than now", c)
+	}
 }
 
 func TestDecideCapsTheWaitWhenTheClockIsInTheFuture(t *testing.T) {

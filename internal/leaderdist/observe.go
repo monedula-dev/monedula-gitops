@@ -68,6 +68,9 @@ func ObserveWith(ctx context.Context, adm Admin, topic string, racks []string, k
 	if err != nil {
 		return Observation{}, fmt.Errorf("reading the layout of topic %q: %w", topic, err)
 	}
+	if len(in.Partitions) == 0 {
+		return Observation{}, fmt.Errorf("metadata shows no partitions for topic %q", topic)
+	}
 	slices.SortFunc(in.Partitions, func(a, b kafka.PartitionLayout) int { return cmp.Compare(a.Partition, b.Partition) })
 	obs := Observation{Assessment: Assess(in)}
 	if obs.Assessment.SkipReason != "" {

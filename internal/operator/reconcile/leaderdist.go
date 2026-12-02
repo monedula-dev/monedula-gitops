@@ -177,7 +177,8 @@ func ReconcileLeaderDistribution(ctx context.Context, st *v1alpha1.KafkaTopicSta
 		case cerr != nil:
 			reason, msg = leaderdist.ReasonFailed, ldFailure(cerr.Error())
 		case res.Outcome == leaderdist.OutcomeDeferred:
-			reason, msg, requeue = leaderdist.ReasonSkewed, res.Detail, time.Minute
+			reason, msg, requeue = leaderdist.ReasonSkewed, res.Detail, leaderdist.InFlightRecheck
+			state.SkewedSince = nil // a reassignment is in flight: the settle time starts over
 		case res.Outcome == leaderdist.OutcomeSkipped:
 			reason, msg = leaderdist.ReasonSkipped, res.Reason+": "+res.Detail
 			state.SkewedSince = nil

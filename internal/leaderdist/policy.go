@@ -15,9 +15,9 @@ import (
 const (
 	MaxCorrections   = 3
 	CorrectionWindow = 24 * time.Hour
-	// inFlightRecheck is how soon a topic with a reassignment in flight is
+	// InFlightRecheck is how soon a topic with a reassignment in flight is
 	// looked at again.
-	inFlightRecheck = time.Minute
+	InFlightRecheck = time.Minute
 )
 
 // Reasons of the LeaderDistribution condition.
@@ -111,6 +111,11 @@ func Decide(in PolicyInput) Decision {
 		st.SkewedSince = in.State.SkewedSince
 		for _, c := range in.State.Corrections {
 			if in.Now.Sub(c) < CorrectionWindow {
+				// A correction dated in the future (the wall clock stepped
+				// back) counts from now, so it ages out within the window.
+				if c.After(in.Now) {
+					c = in.Now
+				}
 				st.Corrections = append(st.Corrections, c)
 			}
 		}
@@ -131,10 +136,12 @@ func Decide(in PolicyInput) Decision {
 
 	switch {
 	case obs.InFlight:
-		// The layout was not read, so the topic was not seen skewed: keep a
-		// running clock, never start one.
+		// The layout was not read, and once the reassignment ends the layout
+		// is a new one: the settle time counts from the first skewed
+		// observation after the topic was last seen under reassignment.
+		d.State.SkewedSince = nil
 		d.Reason, d.Message = ReasonSkewed, "a reassignment is in flight for this topic; its layout is looked at again when it finishes"
-		d.RequeueAfter = inFlightRecheck
+		d.RequeueAfter = InFlightRecheck
 		return d
 	case obs.Assessment.SkipReason != "":
 		d.State.SkewedSince = nil
