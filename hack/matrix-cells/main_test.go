@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -17,7 +18,9 @@ func TestTierJSONIsCompactArray(t *testing.T) {
 	assert.True(t, strings.HasPrefix(got, `["`), "want a JSON array, got %q", got)
 	assert.True(t, strings.HasSuffix(got, `"]`), "want a JSON array, got %q", got)
 	assert.NotContains(t, got, "\n", "GITHUB_OUTPUT values must be single-line")
-	assert.Contains(t, got, `"cp-8.3"`)
+	var ids []string
+	require.NoError(t, json.Unmarshal([]byte(got), &ids))
+	assert.Contains(t, ids, "cp-8.3")
 }
 
 func TestTierJSONUnknownTierErrors(t *testing.T) {
@@ -60,9 +63,9 @@ func TestSpliceBlockIsIdempotent(t *testing.T) {
 func TestTierJSONFiltersByProfile(t *testing.T) {
 	got, err := tierJSON(matrix.TierE2E, "multi-rack")
 	require.NoError(t, err)
-	assert.Contains(t, got, `"cp-8.3-rack"`)
-	assert.NotContains(t, got, `"cp-8.3"`+",")
-	assert.NotContains(t, got, `"cp-8.3-link"`)
+	var ids []string
+	require.NoError(t, json.Unmarshal([]byte(got), &ids))
+	assert.Equal(t, []string{"cp-7.6-rack", "cp-7.9-rack", "cp-8.0-rack", "cp-8.3-rack"}, ids)
 
 	_, err = tierJSON(matrix.TierE2E, "nonsense")
 	require.Error(t, err)

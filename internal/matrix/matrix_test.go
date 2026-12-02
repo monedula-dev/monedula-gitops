@@ -184,21 +184,74 @@ func imageTag(image string) string {
 // the matching cp-server image. Adding a Confluent line without its multi-rack
 // cell fails here, so the field is re-verified before the version ships.
 func TestEveryConfluentLineHasAMultiRackCell(t *testing.T) {
-	rack := map[string]string{}
 	for _, c := range Cells() {
 		if c.Profile == "multi-rack" {
 			assert.True(t, strings.HasPrefix(c.Image, "confluentinc/cp-server:"),
 				"cell %q: the multi-rack profile needs a cp-server image, got %q", c.ID, c.Image)
 			assert.True(t, c.InTier(TierE2E), "cell %q must be in the e2e tier", c.ID)
-			rack[imageTag(c.Image)] = c.ID
 		}
 	}
-	for _, c := range Cells() {
-		if c.Family != FamilyConfluent || c.Profile != "" {
+	assert.Empty(t, cellsWithoutARackCell(Cells()))
+}
+
+// cellsWithoutARackCell describes every Confluent cell whose version no
+// multi-rack cell runs. Every Confluent cell counts, the profile-pinned ones
+// too: a line the matrix supports only through its MDS or cluster-link cell is
+// still a supported line. Only the multi-rack cells themselves are left out.
+func cellsWithoutARackCell(cells []Cell) []string {
+	rack := map[string]bool{}
+	for _, c := range cells {
+		if c.Profile == "multi-rack" {
+			rack[imageTag(c.Image)] = true
+		}
+	}
+	var missing []string
+	for _, c := range cells {
+		if c.Family != FamilyConfluent || c.Profile == "multi-rack" || rack[imageTag(c.Image)] {
 			continue
 		}
-		assert.Contains(t, rack, imageTag(c.Image),
-			"cell %q supports Confluent Platform %s, but no multi-rack cell runs cp-server:%s",
-			c.ID, imageTag(c.Image), imageTag(c.Image))
+		missing = append(missing, "cell "+c.ID+" supports Confluent Platform "+imageTag(c.Image)+
+			", but no multi-rack cell runs cp-server:"+imageTag(c.Image))
 	}
+	return missing
+}
+
+func TestCellsWithoutARackCell(t *testing.T) {
+	cells := []Cell{
+		{ID: "ak-4.4", Family: FamilyApache, Image: "apache/kafka:4.4.0"},
+		{ID: "cp-8.3", Family: FamilyConfluent, Image: "confluentinc/cp-kafka:8.3.1"},
+		{ID: "cp-8.3-rack", Family: FamilyConfluent, Image: "confluentinc/cp-server:8.3.1", Profile: "multi-rack"},
+		// Lines present only as a profile-pinned cell.
+		{ID: "cp-7.6-mds", Family: FamilyConfluent, Image: "confluentinc/cp-server:7.6.13", Profile: "auth-mds"},
+		{ID: "cp-8.1-link", Family: FamilyConfluent, Image: "confluentinc/cp-server:8.1.2", Profile: "cluster-link"},
+	}
+	assert.Equal(t, []string{
+		"cell cp-7.6-mds supports Confluent Platform 7.6.13, but no multi-rack cell runs cp-server:7.6.13",
+		"cell cp-8.1-link supports Confluent Platform 8.1.2, but no multi-rack cell runs cp-server:8.1.2",
+	}, cellsWithoutARackCell(cells))
+}
+
+// The multi-rack scenarios require the replica-placement capability; a
+// multi-rack cell without it would bring the stack up and skip them all.
+func TestEveryMultiRackCellDeclaresReplicaPlacement(t *testing.T) {
+	assert.Empty(t, rackCellsWithoutReplicaPlacement(Cells()))
+}
+
+func rackCellsWithoutReplicaPlacement(cells []Cell) []string {
+	var missing []string
+	for _, c := range cells {
+		if c.Profile == "multi-rack" && !c.Supports(CapReplicaPlacement) {
+			missing = append(missing, c.ID)
+		}
+	}
+	return missing
+}
+
+func TestRackCellsWithoutReplicaPlacement(t *testing.T) {
+	cells := []Cell{
+		{ID: "cp-8.3-rack", Profile: "multi-rack", Capabilities: []string{CapTopics, CapReplicaPlacement}},
+		{ID: "cp-8.0-rack", Profile: "multi-rack", Capabilities: []string{CapTopics}},
+		{ID: "cp-8.3", Capabilities: []string{CapTopics}},
+	}
+	assert.Equal(t, []string{"cp-8.0-rack"}, rackCellsWithoutReplicaPlacement(cells))
 }
