@@ -80,7 +80,7 @@ func TestPlanBalancesAnEvenTopic(t *testing.T) {
 func TestPlanKeepsTheRestOfTheOrder(t *testing.T) {
 	plan := Plan(input(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5)))
 	require.Len(t, plan, 1)
-	assert.Equal(t, int32(0), plan[0].Partition)
+	assert.Equal(t, int32(1), plan[0].Partition)
 	assert.Equal(t, []int32{4, 1, 2, 5}, plan[0].Replicas)
 }
 
@@ -134,23 +134,23 @@ func TestPlanSpreadsAcrossBrokers(t *testing.T) {
 	in := input(plainConstraint,
 		part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5), part(2, 1, 2, 4, 5), part(3, 1, 2, 4, 5))
 	assert.Equal(t, []kafka.PartitionAssignment{
-		{Partition: 0, Replicas: []int32{4, 1, 2, 5}},
-		{Partition: 1, Replicas: []int32{5, 1, 2, 4}},
+		{Partition: 2, Replicas: []int32{5, 1, 2, 4}},
+		{Partition: 3, Replicas: []int32{4, 1, 2, 5}},
 	}, Plan(in), "two flips must land on two different dc2 brokers")
 
 	in.BrokerLeaders = map[int32]int{4: 7, 5: 0}
 	assert.Equal(t, []kafka.PartitionAssignment{
-		{Partition: 0, Replicas: []int32{5, 1, 2, 4}},
-		{Partition: 1, Replicas: []int32{5, 1, 2, 4}},
+		{Partition: 2, Replicas: []int32{5, 1, 2, 4}},
+		{Partition: 3, Replicas: []int32{5, 1, 2, 4}},
 	}, Plan(in), "the broker leading fewer partitions is chosen, both times: 1 is still fewer than 7")
 }
 
 func TestPlanPrefersAnInSyncReplica(t *testing.T) {
 	// Broker 4 leads fewer partitions but is out of sync: electing it would
 	// fail, so the in-sync broker 5 is chosen.
-	lagging := part(0, 1, 2, 4, 5)
+	lagging := part(1, 1, 2, 4, 5)
 	lagging.ISR = []int32{1, 2, 5}
-	in := input(plainConstraint, lagging, part(1, 1, 2, 4, 5))
+	in := input(plainConstraint, part(0, 1, 2, 4, 5), lagging)
 	in.BrokerLeaders = map[int32]int{4: 0, 5: 7}
 	plan := Plan(in)
 	require.Len(t, plan, 1)
@@ -159,7 +159,7 @@ func TestPlanPrefersAnInSyncReplica(t *testing.T) {
 	// Nothing of dc2 is in sync: fall back to any non-observer, fewest leaders
 	// first.
 	lagging.ISR = []int32{1, 2}
-	in = input(plainConstraint, lagging, part(1, 1, 2, 4, 5))
+	in = input(plainConstraint, part(0, 1, 2, 4, 5), lagging)
 	in.BrokerLeaders = map[int32]int{4: 7, 5: 0}
 	plan = Plan(in)
 	require.Len(t, plan, 1)
@@ -299,4 +299,22 @@ func TestTopicsWithoutObserversQualify(t *testing.T) {
 			assert.Len(t, Plan(in), 1)
 		}
 	}
+}
+
+// A partition increase adds partitions at the end, all led from the first
+// rack. The planner flips the newest partitions, which hold no data yet, and
+// leaves the leaders of the older, live ones where they are.
+func TestPlanFlipsTheNewestPartitions(t *testing.T) {
+	in := input(plainConstraint,
+		part(0, 4, 5, 1, 2), part(1, 5, 4, 1, 2), part(2, 1, 2, 4, 5), part(3, 2, 1, 4, 5),
+		part(4, 1, 2, 4, 5), part(5, 2, 1, 4, 5))
+	plan := Plan(in)
+	require.Len(t, plan, 1, "4/2 needs one flip")
+	assert.Equal(t, int32(5), plan[0].Partition, "the newest partition of the fullest rack is the one to flip")
+
+	fresh := input(plainConstraint,
+		part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5), part(2, 1, 2, 4, 5), part(3, 1, 2, 4, 5))
+	plan = Plan(fresh)
+	require.Len(t, plan, 2)
+	assert.Equal(t, []int32{2, 3}, []int32{plan[0].Partition, plan[1].Partition})
 }

@@ -245,7 +245,15 @@ func Plan(in Input) []kafka.PartitionAssignment {
 			if counts[from]-counts[to] <= 1 {
 				break
 			}
-			donor = slices.IndexFunc(parts, func(p kafka.PartitionLayout) bool { return rackOf(p) == from })
+			// Take the newest partition of the fullest rack. After a partition
+			// increase those are the ones just added, so leadership moves on
+			// partitions without data rather than on live ones.
+			for i := len(parts) - 1; i >= 0; i-- {
+				if rackOf(parts[i]) == from {
+					donor = i
+					break
+				}
+			}
 		}
 		p := parts[donor]
 

@@ -171,7 +171,7 @@ func TestCorrectRereadFailureKeepsTheCorrection(t *testing.T) {
 	res, err := Correct(context.Background(), w, "orders", racks, fast())
 	require.NoError(t, err, "the reorder holds; an error would report it as a failed correction")
 	assert.Equal(t, OutcomeCorrected, res.Outcome)
-	assert.Equal(t, []int32{0}, res.Moved)
+	assert.Equal(t, []int32{1}, res.Moved)
 	assert.Contains(t, res.RereadError, "REQUEST_TIMED_OUT")
 	assert.Empty(t, res.ElectionError)
 	assert.Equal(t, res.Before, res.After, "After is not known")
@@ -273,15 +273,15 @@ func TestCorrectSharesClusterStateAcrossTopics(t *testing.T) {
 		res, err := Correct(context.Background(), w, topic, racks, opt)
 		require.NoError(t, err)
 		assert.Equal(t, OutcomeCorrected, res.Outcome)
-		assert.Equal(t, []int32{0}, res.Moved)
+		assert.Equal(t, []int32{1}, res.Moved)
 	}
 
 	assert.Equal(t, 1, w.reads["BrokerRacks"])
 	assert.Equal(t, 1, w.reads["LeaderCounts"])
 	first, _ := c.TopicLayout(context.Background(), "orders")
 	second, _ := c.TopicLayout(context.Background(), "payments")
-	assert.Equal(t, []int32{4, 1, 2, 5}, first[0].Replicas)
-	assert.Equal(t, []int32{5, 1, 2, 4}, second[0].Replicas, "the first topic's move counts against broker 4")
+	assert.Equal(t, []int32{4, 1, 2, 5}, first[1].Replicas)
+	assert.Equal(t, []int32{5, 1, 2, 4}, second[1].Replicas, "the first topic's move counts against broker 4")
 	assert.Equal(t, map[int32]int{1: 2, 4: 1, 5: 1}, state.BrokerLeaders)
 }
 
