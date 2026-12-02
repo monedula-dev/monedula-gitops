@@ -151,3 +151,39 @@ func (c *Client) HasReassignmentInFlight(_ context.Context, topic string) (bool,
 	}
 	return c.inFlight[topic], nil
 }
+
+// TopicsWithReassignmentInFlight returns the topics seeded as having a
+// reassignment in flight.
+func (c *Client) TopicsWithReassignmentInFlight(_ context.Context) (map[string]bool, error) {
+	if err := c.failures[failKey("TopicsWithReassignmentInFlight", "")]; err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for t, v := range c.inFlight {
+		if v {
+			out[t] = true
+		}
+	}
+	return out, nil
+}
+
+// SetClusterAlterAllowed sets what CanAlterCluster reports. The default is
+// allowed.
+func (c *Client) SetClusterAlterAllowed(v bool) { c.alterDenied = !v }
+
+// SetClusterAlterKnown sets whether CanAlterCluster reports that the broker
+// answered with authorized operations. The default is known; false makes it
+// report unknown, as a broker that withholds them does.
+func (c *Client) SetClusterAlterKnown(v bool) { c.alterUnknown = !v }
+
+// CanAlterCluster reports the seeded authorization. FailOn("CanAlterCluster",
+// "", err) makes it return err.
+func (c *Client) CanAlterCluster(_ context.Context) (allowed, known bool, err error) {
+	if err := c.failures[failKey("CanAlterCluster", "")]; err != nil {
+		return false, false, err
+	}
+	if c.alterUnknown {
+		return false, false, nil
+	}
+	return !c.alterDenied, true, nil
+}

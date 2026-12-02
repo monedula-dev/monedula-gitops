@@ -235,13 +235,17 @@ func applyOne(ctx context.Context, c Clients, op operations.Operation, ap Approv
 		return OpResult{Op: op, Status: Rejected}
 	}
 
-	// Mirror findings are never executed. Progressing is informational (the
-	// mirror is converging on its own) and does not fail the run. Unhealthy,
-	// stopping, promoted, stalled and replication-factor findings are terminal
-	// divergence only a spec or out-of-band change resolves: Unsupported.
+	// Mirror findings and the leader distribution finding are never executed.
+	// MirrorTopicProgressing is informational (the mirror is converging on its
+	// own) and does not fail the run. LeaderDistributionSkewed is informational
+	// too: the operator corrects the skew, and the CLI corrects only topics it
+	// creates or grows (leaderdist pass after the run), so the finding is only
+	// reported here. The unhealthy, stopping, promoted, stalled and
+	// replication-factor mirror findings are terminal divergence only a spec
+	// or out-of-band change resolves: Unsupported.
 	// StateReadError is a transient read failure: Failed.
 	switch op.Action {
-	case operations.MirrorTopicProgressing:
+	case operations.MirrorTopicProgressing, operations.LeaderDistributionSkewed:
 		return OpResult{Op: op, Status: ReportOnly}
 	case operations.MirrorTopicUnhealthy, operations.MirrorTopicStopping,
 		operations.MirrorTopicPromoted, operations.MirrorTopicStalled,

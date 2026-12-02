@@ -804,6 +804,21 @@ func TestPartitionAdminOnPlainBroker(t *testing.T) {
 	assert.Nil(t, missing, "TopicLayout auto-created the topic")
 }
 
+// TestCanAlterCluster: the matrix brokers let the test principal do
+// everything, so the answer must be "allowed and known" on every cell. A cell
+// where known is false means the broker does not report authorized operations
+// and doctor would only warn.
+func TestCanAlterCluster(t *testing.T) {
+	c := startKafka(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	allowed, known, err := c.CanAlterCluster(ctx)
+	require.NoError(t, err)
+	assert.True(t, known)
+	assert.True(t, allowed)
+}
+
 // TestHasReassignmentInFlightLive checks the in-flight guard against a cluster
 // that really has a reassignment in flight, which a single-broker matrix cell
 // cannot produce. It is skipped unless it is pointed at such a cluster:

@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	kafkamock "github.com/monedula-dev/monedula-gitops/internal/kafka/mock"
 )
 
 // writeDoctorMDSCluster writes a KafkaCluster manifest (plus its mock kafka
@@ -174,7 +178,7 @@ func TestDoctorJSONOutput(t *testing.T) {
 	for _, c := range doc.Checks {
 		names = append(names, c.Name)
 	}
-	require.Equal(t, []string{"config", "kafka-connect", "kafka-admin", "acl-read", "mds", "schema-registry", "rest"}, names)
+	require.Equal(t, []string{"config", "kafka-connect", "kafka-admin", "acl-read", "leader-distribution", "mds", "schema-registry", "rest"}, names)
 }
 
 func TestDoctorJSONOutputUnhealthy(t *testing.T) {
@@ -297,4 +301,111 @@ func TestDoctorRESTConfiguredClusterIDNotContacted(t *testing.T) {
 	out, err := run(t, "doctor", "--cluster-config-file", "testdata/clusters/doctor-rest-clusterid-cluster.yaml")
 	require.NoError(t, err)
 	require.Contains(t, out, "PASS rest: clusterId dr-cluster-id (configured; reachability checked by rest-mirrors)")
+}
+
+// writeDoctorRacksCluster writes a mock-state cluster that declares the given
+// leaderDistribution racks (none when racks is empty) and returns its path.
+func writeDoctorRacksCluster(t *testing.T, racksYAML string) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "state.yaml"), []byte("topics: []\nacls: []\n"), 0o644))
+	clusterYAML := `apiVersion: gitops.monedula.dev/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: racked
+  annotations:
+    gitops.monedula.dev/mock-state-file: state.yaml
+spec:
+  bootstrapServers: localhost:9092
+` + racksYAML
+	path := filepath.Join(dir, "cluster.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(clusterYAML), 0o644))
+	return path
+}
+
+func TestDoctorLeaderDistributionSkippedWhenNotDeclared(t *testing.T) {
+	out, err := run(t, "doctor", "--cluster-config-file", "testdata/clusters/dev.yaml")
+	require.NoError(t, err)
+	require.Contains(t, out, "SKIP leader-distribution: not declared")
+}
+
+func TestDoctorLeaderDistributionFailsOnAnUnknownRack(t *testing.T) {
+	path := writeDoctorRacksCluster(t, `  defaults:
+    replicaPlacement:
+      constraints: BrokerDefault
+      leaderDistribution:
+        racks: [dc1, dc2]
+`)
+	out, err := run(t, "doctor", "--cluster-config-file", path)
+	requireExitCode(t, err, 2)
+	require.Contains(t, out, "FAIL leader-distribution:")
+	require.Contains(t, out, `rack "dc1"`)
+}
+
+func TestDoctorLeaderCheck(t *testing.T) {
+	racks := []string{"dc1", "dc2"}
+	ctx := context.Background()
+	withRacks := func(m map[int32]string) *kafkamock.Client {
+		k := kafkamock.New(nil, nil)
+		k.SetBrokerRacks(m)
+		return k
+	}
+	both := map[int32]string{1: "dc1", 2: "dc2"}
+
+	t.Run("authorized passes", func(t *testing.T) {
+		status, msg := doctorLeaderDistribution(ctx, racks, withRacks(both))
+		require.Equal(t, doctorPass, status)
+		require.Contains(t, msg, "2 rack(s)")
+	})
+	t.Run("denied fails and names what to grant", func(t *testing.T) {
+		k := withRacks(both)
+		k.SetClusterAlterAllowed(false)
+		status, msg := doctorLeaderDistribution(ctx, racks, k)
+		require.Equal(t, doctorFail, status)
+		require.Contains(t, msg, "Alter on the cluster")
+		require.Contains(t, msg, "will be rejected")
+		require.Contains(t, msg, "kafka-cluster")
+		require.Contains(t, msg, "RBAC")
+	})
+	t.Run("unknown warns", func(t *testing.T) {
+		k := withRacks(both)
+		k.SetClusterAlterKnown(false)
+		status, msg := doctorLeaderDistribution(ctx, racks, k)
+		require.Equal(t, doctorWarn, status)
+		require.Contains(t, msg, "not verified")
+	})
+	t.Run("a failed probe warns and says why", func(t *testing.T) {
+		k := withRacks(both)
+		k.FailOn("CanAlterCluster", "", errors.New("UNSUPPORTED_VERSION"))
+		status, msg := doctorLeaderDistribution(ctx, racks, k)
+		require.Equal(t, doctorWarn, status)
+		require.Contains(t, msg, "could not be verified")
+		require.Contains(t, msg, "UNSUPPORTED_VERSION")
+	})
+	t.Run("a missing rack fails and names every missing rack", func(t *testing.T) {
+		status, msg := doctorLeaderDistribution(ctx, []string{"dc1", "dc2", "dc3"}, withRacks(map[int32]string{1: "dc1"}))
+		require.Equal(t, doctorFail, status)
+		require.Contains(t, msg, `"dc2"`)
+		require.Contains(t, msg, `"dc3"`)
+		require.NotContains(t, msg, `"dc1"`)
+	})
+	t.Run("a missing rack fails even when the probe would fail", func(t *testing.T) {
+		k := withRacks(map[int32]string{1: "dc1"})
+		k.FailOn("CanAlterCluster", "", errors.New("boom"))
+		status, _ := doctorLeaderDistribution(ctx, racks, k)
+		require.Equal(t, doctorFail, status)
+	})
+	t.Run("a racks read error fails", func(t *testing.T) {
+		k := withRacks(both)
+		k.FailOn("BrokerRacks", "", errors.New("REQUEST_TIMED_OUT"))
+		status, msg := doctorLeaderDistribution(ctx, racks, k)
+		require.Equal(t, doctorFail, status)
+		require.Contains(t, msg, "REQUEST_TIMED_OUT")
+	})
+	t.Run("not declared and no client", func(t *testing.T) {
+		status, _ := doctorLeaderDistribution(ctx, nil, withRacks(both))
+		require.Equal(t, doctorSkip, status)
+		status, _ = doctorLeaderDistribution(ctx, racks, nil)
+		require.Equal(t, doctorFail, status)
+	})
 }

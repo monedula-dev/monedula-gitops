@@ -368,6 +368,46 @@ spec:
               lastCheckedTime:
                 format: date-time
                 type: string
+              leaderDistribution:
+                description: |-
+                  TopicLeaderDistributionStatus holds what the operator observed and did about
+                  the spread of preferred leaders across the racks the cluster declares.
+                properties:
+                  corrections:
+                    description: |-
+                      corrections are the times of recent corrections, oldest first. Entries
+                      older than 24 hours are dropped.
+                    items:
+                      format: date-time
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  leadersByRack:
+                    additionalProperties:
+                      format: int32
+                      type: integer
+                    description: leadersByRack counts current leaders per declared
+                      rack.
+                    type: object
+                  observedPolicy:
+                    description: |-
+                      observedPolicy is a fingerprint of the racks and settle time the fields
+                      above were recorded under. A change clears them.
+                    type: string
+                  preferredLeadersByRack:
+                    additionalProperties:
+                      format: int32
+                      type: integer
+                    description: preferredLeadersByRack counts first replicas per
+                      declared rack.
+                    type: object
+                  skewedSince:
+                    description: |-
+                      skewedSince is when the current skew was first observed. Cleared when
+                      the topic is balanced, corrected or under reassignment.
+                    format: date-time
+                    type: string
+                type: object
               observedAccess:
                 properties:
                   consumers:

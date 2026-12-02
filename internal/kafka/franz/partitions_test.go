@@ -187,6 +187,20 @@ func TestInFlightFromResponse(t *testing.T) {
 	require.ErrorContains(t, err, "no DESCRIBE on cluster")
 }
 
+func TestInFlightTopicsFromResponse(t *testing.T) {
+	got, err := inFlightTopicsFromResponse(listReassignmentsResp(0, nil, map[string][]int32{"ledger": {0}, "orders": {2}, "idle": nil}))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"ledger": true, "orders": true}, got, "a topic listed with no partitions is not in flight")
+
+	got, err = inFlightTopicsFromResponse(listReassignmentsResp(0, nil, nil))
+	require.NoError(t, err)
+	assert.Empty(t, got)
+
+	_, err = inFlightTopicsFromResponse(listReassignmentsResp(kerr.ClusterAuthorizationFailed.Code, kmsg.StringPtr("no DESCRIBE on cluster"), nil))
+	require.ErrorIs(t, err, kerr.ClusterAuthorizationFailed)
+	require.ErrorContains(t, err, "no DESCRIBE on cluster")
+}
+
 type partitionResult struct {
 	partition int32
 	code      int16
@@ -323,3 +337,5 @@ func TestLeaderCountsFromTopics(t *testing.T) {
 }
 
 var _ kafka.PartitionAdmin = (*Client)(nil)
+
+var _ kafka.ClusterAuthorizer = (*Client)(nil)

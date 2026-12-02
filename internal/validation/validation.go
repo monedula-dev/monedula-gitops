@@ -857,6 +857,9 @@ func Validate(in Input) []error {
 					if len(distinct) < 2 {
 						errs = append(errs, errf("KafkaCluster %s: defaults.replicaPlacement.leaderDistribution.racks needs at least two distinct racks", k))
 					}
+					if ld.SettleTime != nil && ld.SettleTime.Duration < 0 {
+						errs = append(errs, errf("KafkaCluster %s: defaults.replicaPlacement.leaderDistribution.settleTime must not be negative", k))
+					}
 				}
 			}
 		}

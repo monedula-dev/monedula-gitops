@@ -27,6 +27,9 @@ const (
 	SkipLayoutMismatch = "LayoutDoesNotMatchConstraint"
 	// SkipInvalidRacks: fewer than two distinct, non-empty racks were declared.
 	SkipInvalidRacks = "InvalidRacks"
+	// SkipBrokerOffline: a replica sits on a broker that is not registered, so
+	// its rack is unknown and the partition cannot be judged.
+	SkipBrokerOffline = "ReplicaBrokerOffline"
 )
 
 // Input is everything the planner looks at.
@@ -152,6 +155,11 @@ func Assess(in Input) Assessment {
 		if !slices.Equal(p.Replicas[len(p.Replicas)-wantObservers:], p.Observers) {
 			return skip(a, SkipLayoutMismatch, "partition %d: the reported observers %v are not the trailing replicas of %v",
 				p.Partition, p.Observers, p.Replicas)
+		}
+		for _, r := range p.Replicas {
+			if _, ok := in.BrokerRacks[r]; !ok {
+				return skip(a, SkipBrokerOffline, "partition %d has a replica on broker %d, which is not registered", p.Partition, r)
+			}
 		}
 		for _, rack := range in.Racks {
 			if len(candidates(p, in.BrokerRacks, rack)) == 0 {

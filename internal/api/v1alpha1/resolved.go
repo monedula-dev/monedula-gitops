@@ -1,5 +1,7 @@
 package v1alpha1
 
+import "time"
+
 // This method lives in its own file, NOT in types.go, deliberately: types.go
 // carries controller-gen CEL markers with a gofmt doc-comment reformatting
 // hazard (see the MAINTAINER NOTE there), so it is edited as rarely as
@@ -31,6 +33,20 @@ func (d *ClusterDefaults) LeaderDistributionRacks() []string {
 // distribution block, whatever its rack list holds. Nil-safe.
 func (d *ClusterDefaults) HasLeaderDistribution() bool {
 	return d != nil && d.ReplicaPlacement != nil && d.ReplicaPlacement.LeaderDistribution != nil
+}
+
+// DefaultLeaderDistributionSettleTime is used when settleTime is omitted. It is
+// long enough for a Self-Balancing Clusters operation to finish before the
+// operator looks again.
+const DefaultLeaderDistributionSettleTime = 30 * time.Minute
+
+// LeaderDistributionSettleTime returns how long a skew must persist before the
+// operator corrects it. Nil-safe.
+func (d *ClusterDefaults) LeaderDistributionSettleTime() time.Duration {
+	if !d.HasLeaderDistribution() || d.ReplicaPlacement.LeaderDistribution.SettleTime == nil {
+		return DefaultLeaderDistributionSettleTime
+	}
+	return d.ReplicaPlacement.LeaderDistribution.SettleTime.Duration
 }
 
 // LeaderDistributionEnabled reports whether the cluster leader distribution

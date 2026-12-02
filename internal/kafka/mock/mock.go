@@ -49,6 +49,11 @@ type Client struct {
 	racks    map[int32]string
 	layouts  map[string][]kafka.PartitionLayout
 	inFlight map[string]bool
+
+	// alterDenied makes CanAlterCluster report that Alter is not authorized.
+	alterDenied bool
+	// alterUnknown makes CanAlterCluster report that the broker did not say.
+	alterUnknown bool
 }
 
 // scramEntry is the mock's internal record for one (user, mechanism) SCRAM

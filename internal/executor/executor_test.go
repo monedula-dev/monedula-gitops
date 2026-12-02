@@ -646,3 +646,14 @@ func TestToMDS(t *testing.T) {
 	require.Equal(t, "sr-001", gotCluster.Scope.SubCluster)
 	require.Nil(t, gotCluster.Resource)
 }
+
+func TestApplyReportsLeaderSkewWithoutExecuting(t *testing.T) {
+	k := mock.New(nil, nil)
+	op := operations.New(operations.LeaderDistributionSkewed)
+	op.Kind, op.Name, op.Target = "KafkaTopic", "orders", "orders"
+	res := Apply(context.Background(), Clients{Kafka: k}, []operations.Operation{op}, Approvals{})
+	require.Len(t, res.Results, 1)
+	require.Equal(t, ReportOnly, res.Results[0].Status)
+	require.True(t, res.OK())
+	require.Empty(t, k.Calls())
+}
