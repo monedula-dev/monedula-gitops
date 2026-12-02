@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -18,12 +19,23 @@ import (
 // leaderDistributionOptions is overridden by tests that must not sleep.
 var leaderDistributionOptions = leaderdist.Options{Backoff: time.Second}
 
+// leaderDistributionTimeout bounds the whole pass, however many topics it
+// covers. Tests shorten it.
+var leaderDistributionTimeout = 2 * time.Minute
+
 // correctLeaderDistribution spreads the preferred leaders of every topic this
 // apply run created or grew, on a cluster that declares leaderDistribution.
 // The tool itself caused that skew (new partitions all land in the first
 // rack), so no settle time applies. Outcomes go to w, one line per topic. A
-// failure is reported and never fails the run.
+// failure is reported and never fails the run: the pass has its own deadline
+// (leaderDistributionTimeout) and a panic in it ends the pass, not the command.
+// Broker racks and cluster-wide leader counts are read once for all topics.
 func correctLeaderDistribution(ctx context.Context, w io.Writer, plan *pipeline.Plan, admin kafka.AdminClient, res executor.Result) {
+	defer func() {
+		if r := recover(); r != nil {
+			_, _ = fmt.Fprintf(w, "leader distribution: failed: panic: %v\n", r)
+		}
+	}()
 	cl := plan.Clusters[plan.SelectedCluster]
 	if cl == nil {
 		return
@@ -66,8 +78,24 @@ func correctLeaderDistribution(ctx context.Context, w io.Writer, plan *pipeline.
 		_, _ = fmt.Fprintln(w, "leader distribution: not supported by this Kafka client; skipped")
 		return
 	}
-	for _, topic := range topics {
-		opt := leaderDistributionOptions
+	ctx, cancel := context.WithTimeout(ctx, leaderDistributionTimeout)
+	defer cancel()
+	opt := leaderDistributionOptions
+	state, err := leaderdist.ReadClusterState(ctx, adm)
+	if err != nil {
+		_, _ = fmt.Fprintf(w, "leader distribution: failed: %v; %d topic(s) not attempted\n", err, len(topics))
+		return
+	}
+	opt.Cluster = state
+	for i, topic := range topics {
+		if err := ctx.Err(); err != nil {
+			why := err.Error()
+			if errors.Is(err, context.DeadlineExceeded) {
+				why = fmt.Sprintf("the %s time limit was reached", leaderDistributionTimeout)
+			}
+			_, _ = fmt.Fprintf(w, "leader distribution: failed: %s; %d topic(s) not attempted\n", why, len(topics)-i)
+			return
+		}
 		opt.MinPartitions = want[topic]
 		out, err := leaderdist.Correct(ctx, adm, topic, racks, opt)
 		if err != nil {

@@ -1,0 +1,16 @@
+# A cluster that declares leader distribution. The seeded mock has no topics
+# and no partition layouts, so the leader-distribution pass that follows a
+# topic create cannot read the new topic's layout and fails.
+apiVersion: gitops.monedula.dev/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: racked
+  annotations:
+    gitops.monedula.dev/mock-state-file: racked-state.yaml
+spec:
+  bootstrapServers: localhost:9092
+  defaults:
+    replicaPlacement:
+      constraints: BrokerDefault
+      leaderDistribution:
+        racks: [dc1, dc2]
