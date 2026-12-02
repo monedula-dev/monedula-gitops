@@ -630,6 +630,7 @@ func checkLiveState(t *testing.T, scenarioDir, clusterConfigFile string, exp *e2
 	hasLiveState := len(exp.LiveState.Topics) > 0 || len(exp.LiveState.ACLs) > 0 ||
 		len(exp.LiveState.Quotas) > 0 || len(exp.LiveState.Subjects) > 0 || len(exp.LiveState.Users) > 0 ||
 		len(exp.LiveState.Mirrors) > 0 ||
+		len(exp.LiveState.LeaderDistribution) > 0 ||
 		(exp.LiveState.Absent != nil && len(exp.LiveState.Absent.Mirrors) > 0)
 	if !hasLiveState {
 		return
