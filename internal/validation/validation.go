@@ -630,6 +630,12 @@ func Validate(in Input) []error {
 				if tp.Spec.ReplicationFactor != nil && cl.Spec.Defaults.HasReplicaPlacement() {
 					errs = append(errs, errf("KafkaTopic %s: spec.replicationFactor must be omitted: KafkaCluster %q declares defaults.replicaPlacement, so the placement constraint determines replication", name, tp.Spec.ClusterRef.Name))
 				}
+				// An explicit opt-in on a cluster with no policy would
+				// silently do nothing, so it is rejected.
+				if ld := tp.Spec.LeaderDistribution; ld != nil && ld.Enabled != nil && *ld.Enabled &&
+					len(cl.Spec.Defaults.LeaderDistributionRacks()) == 0 {
+					errs = append(errs, errf("KafkaTopic %s: spec.leaderDistribution.enabled is true, but KafkaCluster %q declares no defaults.replicaPlacement.leaderDistribution", name, tp.Spec.ClusterRef.Name))
+				}
 			}
 		}
 	}
@@ -835,6 +841,22 @@ func Validate(in Input) []error {
 				}
 				if cl.Spec.Defaults.ReplicationFactor != nil {
 					errs = append(errs, errf("KafkaCluster %s: defaults.replicationFactor and defaults.replicaPlacement are mutually exclusive", k))
+				}
+				if ld := rp.LeaderDistribution; ld != nil {
+					distinct := map[string]bool{}
+					for _, r := range ld.Racks {
+						if r == "" {
+							errs = append(errs, errf("KafkaCluster %s: defaults.replicaPlacement.leaderDistribution.racks must not contain an empty rack", k))
+							continue
+						}
+						if distinct[r] {
+							errs = append(errs, errf("KafkaCluster %s: defaults.replicaPlacement.leaderDistribution.racks lists %q more than once", k, r))
+						}
+						distinct[r] = true
+					}
+					if len(distinct) < 2 {
+						errs = append(errs, errf("KafkaCluster %s: defaults.replicaPlacement.leaderDistribution.racks needs at least two distinct racks", k))
+					}
 				}
 			}
 		}
