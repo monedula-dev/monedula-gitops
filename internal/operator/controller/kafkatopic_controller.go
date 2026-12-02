@@ -105,6 +105,14 @@ type KafkaTopicReconciler struct {
 	// (--finalizer-verification-timeout). Zero uses
 	// DefaultFinalizerVerificationTimeout.
 	FinalizerVerificationTimeout time.Duration
+
+	// now is the clock of the leader distribution pass; nil means time.Now.
+	// Tests set it.
+	now func() time.Time
+
+	// ldMem remembers the leader distribution corrections this process made;
+	// see leaderdist_memory.go.
+	ldMem ldMemory
 }
 
 // +kubebuilder:rbac:groups=gitops.monedula.dev,resources=kafkatopics,verbs=get;list;watch;update;patch
@@ -132,6 +140,7 @@ func (r *KafkaTopicReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		// e.g. after an operator restart between finalize and delete.
 		if client.IgnoreNotFound(err) == nil {
 			forgetTopicMetrics(req.Namespace, req.Name)
+			r.ldMem.forget(req.Namespace + "/" + req.Name)
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -359,10 +368,18 @@ func (r *KafkaTopicReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	st.LeaderDistribution = prevLD.DeepCopy()
 	var ld reconcile.LeaderDistributionOutcome
 	if rerr == nil && st.ObservedTopic != nil && !meta.IsStatusConditionTrue(st.Conditions, v1alpha1.CondValidationFailed) {
-		enforce := topic.Spec.Reconciliation != nil && topic.Spec.Reconciliation.Mode == reconcile.ModeEnforce
+		// A topic whose own reconcile did not end Ready (a rejected change, an
+		// incomplete apply) is reported on but not corrected.
+		enforce := topic.Spec.Reconciliation != nil && topic.Spec.Reconciliation.Mode == reconcile.ModeEnforce &&
+			meta.IsStatusConditionTrue(st.Conditions, v1alpha1.CondReady)
+		now := r.clock()
+		key := topic.Namespace + "/" + topic.Name
+		// Corrections this process made that the object does not show yet.
+		known := r.ldMem.merge(key, prevLD, now)
 		ldCtx, cancel := context.WithTimeout(ctx, leaderDistributionTimeout)
-		ld = reconcile.ReconcileLeaderDistribution(ldCtx, &st, prevLD, &topic, &cluster, k, time.Now(), enforce)
+		ld = reconcile.ReconcileLeaderDistribution(ldCtx, &st, known, &topic, &cluster, k, now, enforce)
 		cancel()
+		r.ldMem.remember(key, known, st.LeaderDistribution, now)
 		if ld.Transitioned {
 			switch ld.Reason {
 			case leaderdist.ReasonCorrected:
@@ -1027,6 +1044,7 @@ func (r *KafkaTopicReconciler) removeFinalizer(ctx context.Context, topic *v1alp
 		return ctrl.Result{}, err
 	}
 	forgetTopicMetrics(topic.Namespace, topic.Name)
+	r.ldMem.forget(topic.Namespace + "/" + topic.Name)
 	return ctrl.Result{}, nil
 }
 
@@ -1208,6 +1226,9 @@ func topicErrorStatus(topic *v1alpha1.KafkaTopic, reason, msg string) v1alpha1.K
 	}
 	if topic.Status != nil {
 		st.Conditions = append([]metav1.Condition(nil), topic.Status.Conditions...)
+		// The leader distribution block holds the settle clock and the
+		// correction history: an error elsewhere must not wipe it.
+		st.LeaderDistribution = topic.Status.LeaderDistribution.DeepCopy()
 	}
 	meta.SetStatusCondition(&st.Conditions, metav1.Condition{
 		Type:               v1alpha1.CondReady,

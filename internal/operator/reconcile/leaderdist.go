@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -104,7 +105,7 @@ func ldFailure(msg string) string {
 // consecutive requests and the result is still a reorder within the replica
 // set.
 func ReconcileLeaderDistribution(ctx context.Context, st *v1alpha1.KafkaTopicStatus, prev *v1alpha1.TopicLeaderDistributionStatus,
-	topic *v1alpha1.KafkaTopic, cluster *v1alpha1.KafkaCluster, k kafka.AdminClient, now time.Time, enforce bool) LeaderDistributionOutcome {
+	topic *v1alpha1.KafkaTopic, cluster *v1alpha1.KafkaCluster, k kafka.AdminClient, now time.Time, enforce bool) (result LeaderDistributionOutcome) {
 
 	prevReason := ""
 	if c := meta.FindStatusCondition(st.Conditions, v1alpha1.CondLeaderDistribution); c != nil {
@@ -114,6 +115,16 @@ func ReconcileLeaderDistribution(ctx context.Context, st *v1alpha1.KafkaTopicSta
 		setCond(&st.Conditions, v1alpha1.CondLeaderDistribution, ldStatusFor(reason), reason, msg, topic.Generation)
 		return LeaderDistributionOutcome{Reason: reason, Message: msg, Transitioned: reason != prevReason, RequeueAfter: requeue}
 	}
+
+	// A panic anywhere below is a failure of this feature only: report it and
+	// keep what the previous pass recorded, so the reconcile of the topic is
+	// not taken down with it.
+	defer func() {
+		if p := recover(); p != nil {
+			st.LeaderDistribution = prev.DeepCopy()
+			result = finish(leaderdist.ReasonFailed, fmt.Sprintf("leader distribution panicked: %v", p), 0)
+		}
+	}()
 
 	var defaults *v1alpha1.ClusterDefaults
 	if cluster != nil {
@@ -171,6 +182,11 @@ func ReconcileLeaderDistribution(ctx context.Context, st *v1alpha1.KafkaTopicSta
 			reason, msg = leaderdist.ReasonSkipped, res.Reason+": "+res.Detail
 			state.SkewedSince = nil
 		default:
+			if res.Outcome == leaderdist.OutcomeBalanced && d.Action == leaderdist.ActionCorrect {
+				// The layout was balanced by the time Correct looked at it.
+				reason, msg = leaderdist.ReasonBalanced, "the layout was already balanced when it was re-read before the correction"
+				state.SkewedSince = nil
+			}
 			if res.Outcome == leaderdist.OutcomeCorrected {
 				state = leaderdist.RecordCorrection(state, now)
 				reason = leaderdist.ReasonCorrected
