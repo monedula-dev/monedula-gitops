@@ -132,6 +132,17 @@ spec:
                       type: string
                     type: array
                 type: object
+              leaderDistribution:
+                description: |-
+                  leaderDistribution lets a topic opt out of the leader distribution
+                  policy of its cluster.
+                properties:
+                  enabled:
+                    description: |-
+                      enabled set to false opts the topic out. Omitted means the cluster
+                      policy applies.
+                    type: boolean
+                type: object
               partitions:
                 minimum: 1
                 type: integer

@@ -17,3 +17,19 @@ func (t *KafkaTopic) ResolvedTopicName() string {
 	}
 	return t.Name
 }
+
+// LeaderDistributionRacks returns the racks that share leadership on this
+// cluster, or nil when the cluster declares no leader distribution. Nil-safe.
+func (d *ClusterDefaults) LeaderDistributionRacks() []string {
+	if d == nil || d.ReplicaPlacement == nil || d.ReplicaPlacement.LeaderDistribution == nil {
+		return nil
+	}
+	return d.ReplicaPlacement.LeaderDistribution.Racks
+}
+
+// LeaderDistributionEnabled reports whether the cluster leader distribution
+// policy applies to this topic. Only an explicit enabled: false opts out.
+func (t *KafkaTopic) LeaderDistributionEnabled() bool {
+	ld := t.Spec.LeaderDistribution
+	return ld == nil || ld.Enabled == nil || *ld.Enabled
+}

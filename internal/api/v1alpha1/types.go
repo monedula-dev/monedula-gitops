@@ -307,6 +307,19 @@ type ReplicaPlacement struct {
 	// confluent.log.placement.constraints.
 	// +kubebuilder:validation:Enum=BrokerDefault
 	Constraints string `json:"constraints"`
+	// leaderDistribution, when set, keeps the preferred leaders of each topic
+	// spread evenly across the listed racks. The tool only reorders replicas
+	// within a partition; it never moves data.
+	LeaderDistribution *LeaderDistribution `json:"leaderDistribution,omitempty"`
+}
+
+// LeaderDistribution declares the data racks that share partition leadership.
+type LeaderDistribution struct {
+	// racks are the broker.rack values that share leadership. At least two,
+	// all distinct.
+	// +kubebuilder:validation:MinItems=2
+	// +listType=set
+	Racks []string `json:"racks"`
 }
 
 // HasReplicaPlacement reports whether the cluster declares replica placement.
@@ -385,6 +398,9 @@ type KafkaTopicSpec struct {
 	Schema            *TopicSchema      `json:"schema,omitempty"`
 	Reconciliation    *Reconciliation   `json:"reconciliation,omitempty"`
 	Drift             *DriftConfig      `json:"drift,omitempty"`
+	// leaderDistribution lets a topic opt out of the leader distribution
+	// policy of its cluster.
+	LeaderDistribution *TopicLeaderDistribution `json:"leaderDistribution,omitempty"`
 	// Prune opts this resource's managed ACL scope into pruning (spec §10.3):
 	// in-scope live ACLs no longer desired are deleted only when every
 	// resource whose scope covers them sets prune: true. Default false —
@@ -392,6 +408,14 @@ type KafkaTopicSpec struct {
 	Prune bool `json:"prune,omitempty"`
 	// +kubebuilder:validation:Enum=Orphan;Delete
 	DeletionPolicy string `json:"deletionPolicy,omitempty"`
+}
+
+// TopicLeaderDistribution is the per-topic switch for the cluster leader
+// distribution policy.
+type TopicLeaderDistribution struct {
+	// enabled set to false opts the topic out. Omitted means the cluster
+	// policy applies.
+	Enabled *bool `json:"enabled,omitempty"`
 }
 
 type KafkaTopicStatus struct {

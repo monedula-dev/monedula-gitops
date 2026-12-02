@@ -614,6 +614,24 @@ spec:
                         enum:
                         - BrokerDefault
                         type: string
+                      leaderDistribution:
+                        description: |-
+                          leaderDistribution, when set, keeps the preferred leaders of each topic
+                          spread evenly across the listed racks. The tool only reorders replicas
+                          within a partition; it never moves data.
+                        properties:
+                          racks:
+                            description: |-
+                              racks are the broker.rack values that share leadership. At least two,
+                              all distinct.
+                            items:
+                              type: string
+                            minItems: 2
+                            type: array
+                            x-kubernetes-list-type: set
+                        required:
+                        - racks
+                        type: object
                     required:
                     - constraints
                     type: object
