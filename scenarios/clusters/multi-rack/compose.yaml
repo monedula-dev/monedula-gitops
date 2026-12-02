@@ -49,8 +49,19 @@ x-broker: &broker
   depends_on:
     controller:
       condition: service_started
+  # Healthy only when all four brokers are registered and unfenced, so a topic
+  # created right after `up --wait` cannot land on a cluster where one rack is
+  # still fenced. kafka-broker-api-versions prints one "host:port (id: N rack:
+  # R ...)" line per unfenced broker and leaves a fenced one out. From 8.x the
+  # line also carries "isFenced: false", which 7.x does not print, so the
+  # lines are counted instead.
   healthcheck:
-    test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+    test:
+      - CMD-SHELL
+      - |
+        out=$$(kafka-broker-api-versions --bootstrap-server localhost:9092 2>/dev/null) || exit 1
+        [ "$$(echo "$$out" | grep -c '(id: [0-9]* rack: dc[12]')" = 4 ] || exit 1
+        ! echo "$$out" | grep -q 'isFenced: true'
     interval: 5s
     timeout: 10s
     retries: 60
