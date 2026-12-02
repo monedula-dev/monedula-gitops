@@ -1,0 +1,116 @@
+# Monedula e2e scenario cluster: a multi-rack KRaft Confluent Server cluster
+# with a broker-level placement constraint.
+#
+#   controller  - node 9, controller only
+#   dc1-1 dc1-2 - brokers 1-2, broker.rack=dc1, host ports 39091-39092
+#   dc2-1 dc2-2 - brokers 3-4, broker.rack=dc2, host ports 39093-39094
+#
+# Every node sets confluent.log.placement.constraints (1 replica in dc1, then
+# 1 in dc2). The controller needs it too: in KRaft the controller creates
+# topics, and a constraint set only on the brokers is not applied.
+# default.replication.factor is left at 1 on purpose: a topic created without a
+# replication factor that ends up with 2 replicas proves the constraint applied.
+#
+# Self-Balancing Clusters is off so that only the product moves leaders.
+#
+# DEV ONLY: PLAINTEXT everywhere, no credentials. The image comes from the
+# matrix cell (MONEDULA_KAFKA_IMAGE); the cells with profile multi-rack in
+# internal/matrix/versions.yaml run this stack once per Confluent Server line.
+
+x-kraft-env: &kraft-env
+  CLUSTER_ID: "bW9uLXJhY2stY2x1c3Rlcg"
+  KAFKA_CONTROLLER_QUORUM_VOTERS: "9@controller:9093"
+  KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+  KAFKA_INTER_BROKER_LISTENER_NAME: "INTERNAL"
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,HOST:PLAINTEXT"
+  KAFKA_CONFLUENT_LOG_PLACEMENT_CONSTRAINTS: '{"version":1,"replicas":[{"count":1,"constraints":{"rack":"dc1"}},{"count":1,"constraints":{"rack":"dc2"}}]}'
+  KAFKA_CONFLUENT_BALANCER_ENABLE: "false"
+  KAFKA_CONFLUENT_REPORTERS_TELEMETRY_AUTO_ENABLE: "false"
+  KAFKA_CONFLUENT_TELEMETRY_ENABLED: "false"
+  KAFKA_CONFLUENT_SUPPORT_METRICS_ENABLE: "false"
+  KAFKA_HEAP_OPTS: "-Xms384m -Xmx640m"
+
+x-broker-env: &broker-env
+  <<: *kraft-env
+  KAFKA_PROCESS_ROLES: "broker"
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "2"
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "2"
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+  KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+  KAFKA_CONFLUENT_LICENSE_TOPIC_REPLICATION_FACTOR: "2"
+  KAFKA_CONFLUENT_BALANCER_TOPIC_REPLICATION_FACTOR: "2"
+  KAFKA_CONFLUENT_METADATA_TOPIC_REPLICATION_FACTOR: "2"
+  KAFKA_CONFLUENT_CLUSTER_LINK_METADATA_TOPIC_REPLICATION_FACTOR: "2"
+  KAFKA_CONFLUENT_DURABILITY_TOPIC_REPLICATION_FACTOR: "2"
+  KAFKA_CONFLUENT_TIER_METADATA_REPLICATION_FACTOR: "2"
+
+x-broker: &broker
+  image: ${MONEDULA_KAFKA_IMAGE:-confluentinc/cp-server:8.3.1}
+  depends_on:
+    controller:
+      condition: service_started
+  healthcheck:
+    test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+    interval: 5s
+    timeout: 10s
+    retries: 60
+    start_period: 30s
+
+services:
+  controller:
+    image: ${MONEDULA_KAFKA_IMAGE:-confluentinc/cp-server:8.3.1}
+    container_name: monedula-rack-controller
+    hostname: controller
+    environment:
+      <<: *kraft-env
+      KAFKA_PROCESS_ROLES: "controller"
+      KAFKA_NODE_ID: "9"
+      KAFKA_LISTENERS: "CONTROLLER://:9093"
+
+  dc1-1:
+    <<: *broker
+    container_name: monedula-rack-dc1-1
+    hostname: dc1-1
+    ports: ["39091:39091"]
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "1"
+      KAFKA_BROKER_RACK: "dc1"
+      KAFKA_LISTENERS: "INTERNAL://:9092,HOST://:39091"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://dc1-1:9092,HOST://localhost:39091"
+
+  dc1-2:
+    <<: *broker
+    container_name: monedula-rack-dc1-2
+    hostname: dc1-2
+    ports: ["39092:39092"]
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "2"
+      KAFKA_BROKER_RACK: "dc1"
+      KAFKA_LISTENERS: "INTERNAL://:9092,HOST://:39092"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://dc1-2:9092,HOST://localhost:39092"
+
+  dc2-1:
+    <<: *broker
+    container_name: monedula-rack-dc2-1
+    hostname: dc2-1
+    ports: ["39093:39093"]
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "3"
+      KAFKA_BROKER_RACK: "dc2"
+      KAFKA_LISTENERS: "INTERNAL://:9092,HOST://:39093"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://dc2-1:9092,HOST://localhost:39093"
+
+  dc2-2:
+    <<: *broker
+    container_name: monedula-rack-dc2-2
+    hostname: dc2-2
+    ports: ["39094:39094"]
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "4"
+      KAFKA_BROKER_RACK: "dc2"
+      KAFKA_LISTENERS: "INTERNAL://:9092,HOST://:39094"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://dc2-2:9092,HOST://localhost:39094"
