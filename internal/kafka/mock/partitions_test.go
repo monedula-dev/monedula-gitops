@@ -116,3 +116,5 @@ func TestMockPartitionFailureInjection(t *testing.T) {
 	l, _ := c.TopicLayout(context.Background(), "orders")
 	assert.Equal(t, []int32{1, 2, 4, 5}, l[0].Replicas, "a failed call must not mutate state")
 }
+
+var _ kafka.ClusterAuthorizer = (*Client)(nil)

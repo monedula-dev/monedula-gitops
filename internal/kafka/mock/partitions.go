@@ -151,3 +151,12 @@ func (c *Client) HasReassignmentInFlight(_ context.Context, topic string) (bool,
 	}
 	return c.inFlight[topic], nil
 }
+
+// SetClusterAlterAllowed sets what CanAlterCluster reports. The default is
+// allowed.
+func (c *Client) SetClusterAlterAllowed(v bool) { c.alterDenied = !v }
+
+// CanAlterCluster reports the seeded authorization.
+func (c *Client) CanAlterCluster(_ context.Context) (allowed, known bool, err error) {
+	return !c.alterDenied, true, nil
+}

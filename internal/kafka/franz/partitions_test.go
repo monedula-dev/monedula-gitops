@@ -323,3 +323,5 @@ func TestLeaderCountsFromTopics(t *testing.T) {
 }
 
 var _ kafka.PartitionAdmin = (*Client)(nil)
+
+var _ kafka.ClusterAuthorizer = (*Client)(nil)

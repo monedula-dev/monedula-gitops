@@ -161,6 +161,12 @@ func runDoctor(cmd *cobra.Command, f *doctorFlags) error {
 		add("acl-read", doctorPass, fmt.Sprintf("%d ACL(s)", len(acls)))
 	}
 
+	// leader-distribution: only when the cluster declares racks.
+	{
+		status, msg := doctorLeaderDistribution(ctx, cl.Spec.Defaults.LeaderDistributionRacks(), client)
+		add("leader-distribution", status, msg)
+	}
+
 	// mds: only probed when authorization.mds is configured; skipped (not
 	// failed) otherwise, mirroring the schema-registry check below. MDS is the
 	// fiddliest connection to configure (its own endpoint/auth/TLS, independent
@@ -368,4 +374,47 @@ func doctorREST(ctx context.Context, plan *pipeline.Plan, files []string, cl *v1
 			add(name, doctorPass, msg)
 		}
 	}
+}
+
+// doctorLeaderDistribution checks what leader distribution needs: every
+// declared rack has a registered broker, and the principal may Alter the
+// cluster (partition reassignment and leader election).
+func doctorLeaderDistribution(ctx context.Context, racks []string, client kafka.AdminClient) (status, msg string) {
+	if len(racks) == 0 {
+		return doctorSkip, "not declared"
+	}
+	if client == nil {
+		return doctorFail, "not run: Kafka client unavailable"
+	}
+	pa, ok := client.(kafka.PartitionAdmin)
+	if !ok {
+		return doctorSkip, "not supported by this Kafka client"
+	}
+	brokerRacks, err := pa.BrokerRacks(ctx)
+	if err != nil {
+		return doctorFail, err.Error()
+	}
+	have := map[string]int{}
+	for _, r := range brokerRacks {
+		have[r]++
+	}
+	for _, r := range racks {
+		if have[r] == 0 {
+			return doctorFail, fmt.Sprintf("rack %q is declared in leaderDistribution.racks but no registered broker has it as broker.rack", r)
+		}
+	}
+	authz, ok := client.(kafka.ClusterAuthorizer)
+	if !ok {
+		return doctorWarn, fmt.Sprintf("%d rack(s) have brokers; authorization could not be checked with this Kafka client", len(racks))
+	}
+	allowed, known, err := authz.CanAlterCluster(ctx)
+	switch {
+	case err != nil:
+		return doctorFail, err.Error()
+	case !known:
+		return doctorWarn, fmt.Sprintf("%d rack(s) have brokers; the broker did not report authorized operations, so Alter on the cluster is not verified", len(racks))
+	case !allowed:
+		return doctorFail, "the principal is not authorized for Alter on the cluster; replica reordering and leader election will be rejected"
+	}
+	return doctorPass, fmt.Sprintf("%d rack(s) have brokers; Alter on the cluster is authorized", len(racks))
 }

@@ -47,3 +47,12 @@ type PartitionAdmin interface {
 	// being reassigned, whoever started it.
 	HasReassignmentInFlight(ctx context.Context, topic string) (bool, error)
 }
+
+// ClusterAuthorizer reports what the connected principal may do on the
+// cluster resource.
+type ClusterAuthorizer interface {
+	// CanAlterCluster reports whether the principal is authorized for Alter
+	// on the cluster, which partition reassignment and leader election need.
+	// known is false when the broker did not report authorized operations.
+	CanAlterCluster(ctx context.Context) (allowed, known bool, err error)
+}
