@@ -114,9 +114,10 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
-// observe reads everything the planner needs. The cluster-wide part comes
-// from cluster when the caller supplied it.
-func observe(ctx context.Context, adm Admin, topic string, racks []string, cluster *ClusterState) (Input, error) {
+// observeTopic reads everything the planner needs. The cluster-wide part
+// comes from cluster when the caller supplied it; otherwise the broker racks
+// are read, and the leader counts too when withLeaders is set.
+func observeTopic(ctx context.Context, adm Admin, topic string, racks []string, cluster *ClusterState, withLeaders bool) (Input, error) {
 	in := Input{Racks: racks}
 	var err error
 	if cluster != nil {
@@ -127,7 +128,7 @@ func observe(ctx context.Context, adm Admin, topic string, racks []string, clust
 	if in.Partitions, err = adm.TopicLayout(ctx, topic); err != nil {
 		return in, err
 	}
-	if cluster == nil {
+	if cluster == nil && withLeaders {
 		if in.BrokerLeaders, err = adm.LeaderCounts(ctx); err != nil {
 			return in, err
 		}
@@ -215,7 +216,7 @@ func Correct(ctx context.Context, adm Admin, topic string, racks []string, opt O
 
 	var in Input
 	for attempt := 1; ; attempt++ {
-		in, err = observe(ctx, adm, topic, racks, opt.Cluster)
+		in, err = observeTopic(ctx, adm, topic, racks, opt.Cluster, true)
 		if err == nil {
 			err = settled(in, opt.MinPartitions)
 		}
