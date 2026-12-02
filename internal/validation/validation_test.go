@@ -3,6 +3,7 @@ package validation
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/monedula-dev/monedula-gitops/internal/api/v1alpha1"
 	"github.com/stretchr/testify/require"
@@ -2418,6 +2419,14 @@ func TestLeaderDistributionRacksRejected(t *testing.T) {
 			require.True(t, errorsContain(errs, tc.want), "want %q, got %v", tc.want, errs)
 		})
 	}
+}
+
+func TestValidateRejectsNegativeSettleTime(t *testing.T) {
+	cl := leaderCluster("dc1", "dc2")
+	cl.Spec.Defaults.ReplicaPlacement.LeaderDistribution.SettleTime = &metav1.Duration{Duration: -time.Minute}
+	errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cl}})
+	require.Len(t, errs, 1)
+	require.Contains(t, errs[0].Error(), "defaults.replicaPlacement.leaderDistribution.settleTime must not be negative")
 }
 
 func TestTopicLeaderDistributionEnabledNeedsClusterPolicy(t *testing.T) {

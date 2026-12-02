@@ -2,8 +2,10 @@ package v1alpha1
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestLeaderDistributionRacksIsNilSafe(t *testing.T) {
@@ -42,4 +44,21 @@ func TestHasLeaderDistributionIsNilSafe(t *testing.T) {
 	assert.True(t, (&ClusterDefaults{ReplicaPlacement: &ReplicaPlacement{
 		LeaderDistribution: &LeaderDistribution{},
 	}}).HasLeaderDistribution())
+}
+
+func TestLeaderDistributionSettleTime(t *testing.T) {
+	var none *ClusterDefaults
+	assert.Equal(t, 30*time.Minute, none.LeaderDistributionSettleTime(), "nil-safe, default 30m")
+
+	d := &ClusterDefaults{ReplicaPlacement: &ReplicaPlacement{
+		Constraints:        ReplicaPlacementBrokerDefault,
+		LeaderDistribution: &LeaderDistribution{Racks: []string{"dc1", "dc2"}},
+	}}
+	assert.Equal(t, 30*time.Minute, d.LeaderDistributionSettleTime(), "omitted means the default")
+
+	d.ReplicaPlacement.LeaderDistribution.SettleTime = &metav1.Duration{Duration: 45 * time.Minute}
+	assert.Equal(t, 45*time.Minute, d.LeaderDistributionSettleTime())
+
+	d.ReplicaPlacement.LeaderDistribution.SettleTime = &metav1.Duration{}
+	assert.Equal(t, time.Duration(0), d.LeaderDistributionSettleTime(), "an explicit zero is honored")
 }

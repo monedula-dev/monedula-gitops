@@ -42,6 +42,10 @@ const (
 	// are applied: True when the declared credential converges, False when one
 	// or more operations could not be applied (v0.35).
 	CondUserSynced = "UserSynced"
+	// CondLeaderDistribution reports whether the preferred leaders of the
+	// topic are spread across the racks its cluster declares. Informational:
+	// it never affects Ready.
+	CondLeaderDistribution = "LeaderDistribution"
 	// CondACLConflict is set when two resources express opposing Allow/Deny
 	// permissions for the same ACL subject (spec §9).
 	CondACLConflict = "ACLConflict"
@@ -321,6 +325,12 @@ type LeaderDistribution struct {
 	// +kubebuilder:validation:items:MinLength=1
 	// +listType=set
 	Racks []string `json:"racks"`
+	// settleTime is how long a skew must persist before the operator corrects
+	// it, so that a rebalance still in progress is left alone. Default 30m.
+	// The CLI does not use it.
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Format=duration
+	SettleTime *metav1.Duration `json:"settleTime,omitempty"`
 }
 
 // HasReplicaPlacement reports whether the cluster declares replica placement.
@@ -420,15 +430,16 @@ type TopicLeaderDistribution struct {
 }
 
 type KafkaTopicStatus struct {
-	ObservedGeneration int64              `json:"observedGeneration,omitempty"`
-	Phase              string             `json:"phase,omitempty"`
-	Conditions         []metav1.Condition `json:"conditions,omitempty"`
-	ObservedTopic      *ObservedTopic     `json:"observedTopic,omitempty"`
-	ObservedAccess     *ObservedAccess    `json:"observedAccess,omitempty"`
-	Schema             *ObservedSchema    `json:"schema,omitempty"`
-	Drift              *DriftStatus       `json:"drift,omitempty"`
-	LastCheckedTime    *metav1.Time       `json:"lastCheckedTime,omitempty"`
-	LastAppliedTime    *metav1.Time       `json:"lastAppliedTime,omitempty"`
+	ObservedGeneration int64                          `json:"observedGeneration,omitempty"`
+	Phase              string                         `json:"phase,omitempty"`
+	Conditions         []metav1.Condition             `json:"conditions,omitempty"`
+	ObservedTopic      *ObservedTopic                 `json:"observedTopic,omitempty"`
+	ObservedAccess     *ObservedAccess                `json:"observedAccess,omitempty"`
+	Schema             *ObservedSchema                `json:"schema,omitempty"`
+	Drift              *DriftStatus                   `json:"drift,omitempty"`
+	LeaderDistribution *TopicLeaderDistributionStatus `json:"leaderDistribution,omitempty"`
+	LastCheckedTime    *metav1.Time                   `json:"lastCheckedTime,omitempty"`
+	LastAppliedTime    *metav1.Time                   `json:"lastAppliedTime,omitempty"`
 }
 
 type ObservedTopic struct {
@@ -452,6 +463,25 @@ type ObservedSchema struct {
 type DriftStatus struct {
 	Detected bool     `json:"detected"`
 	Fields   []string `json:"fields,omitempty"`
+}
+
+// TopicLeaderDistributionStatus is what the operator observed and did about
+// the spread of preferred leaders across the declared racks.
+type TopicLeaderDistributionStatus struct {
+	// preferredLeadersByRack counts first replicas per declared rack.
+	PreferredLeadersByRack map[string]int32 `json:"preferredLeadersByRack,omitempty"`
+	// leadersByRack counts current leaders per declared rack.
+	LeadersByRack map[string]int32 `json:"leadersByRack,omitempty"`
+	// skewedSince is when the current skew was first observed. Cleared when
+	// the topic is balanced or corrected.
+	SkewedSince *metav1.Time `json:"skewedSince,omitempty"`
+	// corrections are the times of recent corrections, oldest first. Entries
+	// older than 24 hours are dropped.
+	// +listType=atomic
+	Corrections []metav1.Time `json:"corrections,omitempty"`
+	// observedPolicy is a fingerprint of the racks and settle time the fields
+	// above were recorded under. A change clears them.
+	ObservedPolicy string `json:"observedPolicy,omitempty"`
 }
 
 type TopicAccess struct {
