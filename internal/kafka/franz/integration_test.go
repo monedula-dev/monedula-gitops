@@ -21,6 +21,7 @@ package franz
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -801,4 +802,40 @@ func TestPartitionAdminOnPlainBroker(t *testing.T) {
 	missing, err := c.GetTopic(ctx, topic+"-missing")
 	require.NoError(t, err)
 	assert.Nil(t, missing, "TopicLayout auto-created the topic")
+}
+
+// TestHasReassignmentInFlightLive checks the in-flight guard against a cluster
+// that really has a reassignment in flight, which a single-broker matrix cell
+// cannot produce. It is skipped unless it is pointed at such a cluster:
+//
+//	MONEDULA_LIVE_BOOTSTRAP        bootstrap servers (PLAINTEXT, no auth)
+//	MONEDULA_LIVE_INFLIGHT_TOPIC   a topic with a reassignment in flight
+//	MONEDULA_LIVE_IDLE_TOPIC       a topic with none (optional)
+//
+// hack/spike/leader-distribution/compose.yaml is such a cluster: stop a broker
+// and reassign a partition onto it, and the reassignment never completes.
+func TestHasReassignmentInFlightLive(t *testing.T) {
+	bootstrap := os.Getenv("MONEDULA_LIVE_BOOTSTRAP")
+	inflight := os.Getenv("MONEDULA_LIVE_INFLIGHT_TOPIC")
+	if bootstrap == "" || inflight == "" {
+		t.Skip("set MONEDULA_LIVE_BOOTSTRAP and MONEDULA_LIVE_INFLIGHT_TOPIC to run against a live cluster")
+	}
+
+	cluster := &v1alpha1.KafkaCluster{
+		Spec: v1alpha1.KafkaClusterSpec{BootstrapServers: bootstrap},
+	}
+	c, err := New(cluster, secrets.FileEnvResolver{BaseDir: ""})
+	require.NoError(t, err, "constructing franz client")
+	t.Cleanup(c.Close)
+	ctx := ctxT(t)
+
+	busy, err := c.HasReassignmentInFlight(ctx, inflight)
+	require.NoError(t, err)
+	assert.True(t, busy, "topic %q has a reassignment in flight", inflight)
+
+	if idle := os.Getenv("MONEDULA_LIVE_IDLE_TOPIC"); idle != "" {
+		busy, err = c.HasReassignmentInFlight(ctx, idle)
+		require.NoError(t, err)
+		assert.False(t, busy, "topic %q has no reassignment in flight", idle)
+	}
 }
