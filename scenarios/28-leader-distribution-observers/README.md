@@ -11,6 +11,11 @@ the observers in a Confluent-specific tagged field. The product reads the
 observers from the broker's metadata and sends them back unchanged, so it can
 spread leaders on such topics too, and it never turns an observer into a leader.
 
+The scenario checks the state after the correction: two observers per partition,
+as the last two replicas, none of them a preferred leader. It does not compare
+which brokers were observers before and after; that is pinned by the unit tests
+of `internal/leaderdist` and by the mock broker.
+
 That tagged field is not a documented interface. This scenario runs once per
 supported Confluent Server line (the `*-rack` matrix cells) so a version that
 changes the field turns CI red before it is declared supported.

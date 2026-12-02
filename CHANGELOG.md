@@ -28,9 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a CI job per supported Confluent Server line). A topic opts out with
   `spec.leaderDistribution.enabled: false`. A topic whose layout does not match its placement
   constraint is skipped, and `apply` prints the reason. A failure in this step is reported and does
-  not fail the run. It needs the cluster-level `Alter` permission. Only topics changed by the run
-  are corrected; continuous correction, the operator, `diff` and `verify` reporting, status and the
-  `doctor` check are not part of this release.
+  not fail the run, and a later run does not retry that topic. It needs the cluster-level `Alter`
+  permission. Only topics changed by the run are corrected; continuous correction, the operator,
+  `diff` and `verify` reporting, status and the `doctor` check are not part of this release.
 
 ## [1.1.0] - 2026-11-11
 
