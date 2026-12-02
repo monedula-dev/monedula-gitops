@@ -9,7 +9,8 @@
 # leaderDistribution is optional. With it, `apply` spreads the preferred leaders
 # of each topic it created or added partitions to across the listed racks, and
 # runs a preferred-leader election. The operator does the same continuously for
-# every KafkaTopic in mode Enforce once a skew has lasted settleTime. Only
+# every KafkaTopic in mode Enforce once a skew has lasted settleTime; a
+# reassignment in flight on the topic restarts that time. Only
 # replicas within a partition are reordered; no data moves, and observers are
 # kept. Topics whose layout does not match the placement constraint are skipped,
 # with the reason printed. diff and verify report a skew as the informational
@@ -30,5 +31,6 @@ spec:
       leaderDistribution:
         racks: [dc1, dc2]
         # Used by the operator only: how long a skew must persist before it is
-        # corrected. A non-negative Go duration. Default 30m.
+        # corrected, counted from after any reassignment in flight on the topic.
+        # A Go duration such as 45m or 1h30m; zero is written 0s. Default 30m.
         settleTime: 30m

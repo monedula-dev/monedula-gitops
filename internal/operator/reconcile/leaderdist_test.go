@@ -219,6 +219,64 @@ func TestLeaderDistributionElectsDriftedLeadersAtOnce(t *testing.T) {
 	assert.Empty(t, st.LeaderDistribution.Corrections, "an election is not a correction")
 }
 
+func ldPrevWithCounts() *v1alpha1.KafkaTopicStatus {
+	return &v1alpha1.KafkaTopicStatus{LeaderDistribution: &v1alpha1.TopicLeaderDistributionStatus{
+		ObservedPolicy:         leaderdist.Fingerprint([]string{"dc1", "dc2"}, 30*time.Minute),
+		SkewedSince:            &metav1.Time{Time: ldNow.Add(-time.Hour)},
+		PreferredLeadersByRack: map[string]int32{"dc1": 6, "dc2": 0},
+		LeadersByRack:          map[string]int32{"dc1": 6, "dc2": 0},
+	}}
+}
+
+func TestLeaderDistributionKeepsTheLastCountsWhileAReassignmentIsInFlight(t *testing.T) {
+	k, topic, cluster := ldFixture()
+	k.SetReassignmentInFlight("orders", true)
+	st, _ := ldRun(t, k, topic, cluster, ldPrevWithCounts(), ldNow, true)
+	assert.Equal(t, map[string]int32{"dc1": 6, "dc2": 0}, st.LeaderDistribution.PreferredLeadersByRack)
+	assert.Equal(t, map[string]int32{"dc1": 6, "dc2": 0}, st.LeaderDistribution.LeadersByRack)
+}
+
+func TestLeaderDistributionKeepsTheLastCountsWhenThePassIsSkipped(t *testing.T) {
+	k, topic, cluster := ldFixture()
+	k.SetBrokerRacks(map[int32]string{1: "dc1", 2: "dc1"}) // no dc2 brokers: skipped
+	st, _ := ldRun(t, k, topic, cluster, ldPrevWithCounts(), ldNow, true)
+	require.Equal(t, leaderdist.ReasonSkipped, ldCond(t, st).Reason)
+	assert.Equal(t, map[string]int32{"dc1": 6, "dc2": 0}, st.LeaderDistribution.PreferredLeadersByRack)
+	assert.Equal(t, map[string]int32{"dc1": 6, "dc2": 0}, st.LeaderDistribution.LeadersByRack)
+}
+
+func ldCountCalls(k *kafkamock.Client, call string) int {
+	n := 0
+	for _, c := range k.Calls() {
+		if c == call {
+			n++
+		}
+	}
+	return n
+}
+
+func TestLeaderDistributionTriesAFailingElectionOncePerPass(t *testing.T) {
+	k, topic, cluster := ldFixture()
+	layout := []kafka.PartitionLayout{ldPart(0, 1, 2, 4, 5), ldPart(1, 4, 5, 1, 2)}
+	layout[1].Leader = 1 // preferred is 4
+	k.SetTopicLayout("orders", layout)
+	k.FailOn("ElectPreferredLeaders", "orders", errors.New("REQUEST_TIMED_OUT"))
+	st, _ := ldRun(t, k, topic, cluster, nil, ldNow, true)
+	c := ldCond(t, st)
+	assert.Equal(t, leaderdist.ReasonBalanced, c.Reason)
+	assert.Contains(t, c.Message, "the preferred leader election failed and is left to the broker: REQUEST_TIMED_OUT")
+	assert.Equal(t, 1, ldCountCalls(k, "ElectPreferredLeaders orders"), "the next pass retries, so a worker is not held")
+}
+
+func TestLeaderDistributionRetriesTheElectionOfACorrection(t *testing.T) {
+	k, topic, cluster := ldFixture()
+	cluster.Spec.Defaults.ReplicaPlacement.LeaderDistribution.SettleTime = &metav1.Duration{}
+	k.FailOn("ElectPreferredLeaders", "orders", errors.New("REQUEST_TIMED_OUT"))
+	st, _ := ldRun(t, k, topic, cluster, nil, ldNow, true)
+	assert.Equal(t, leaderdist.ReasonCorrected, ldCond(t, st).Reason)
+	assert.Equal(t, 2, ldCountCalls(k, "ElectPreferredLeaders orders"), "a correction keeps the configured attempts")
+}
+
 // ldHookClient runs onInFlight with the 1-based count of HasReassignmentInFlight
 // calls, before answering. Observe makes the first call and Correct the next
 // two, so a hook on call 2 changes the cluster between the observation and the

@@ -172,7 +172,13 @@ func ReconcileLeaderDistribution(ctx context.Context, st *v1alpha1.KafkaTopicSta
 	state, reason, msg, requeue := d.State, d.Reason, d.Message, d.RequeueAfter
 
 	if d.Action != leaderdist.ActionNone {
-		res, cerr := leaderdist.Correct(ctx, adm, name, racks, leaderDistributionOptions)
+		opts := leaderDistributionOptions
+		if d.Action == leaderdist.ActionElect {
+			// Only an election is due: the next pass retries it, so a worker is
+			// not held for the pauses between attempts.
+			opts.Attempts = 1
+		}
+		res, cerr := leaderdist.Correct(ctx, adm, name, racks, opts)
 		switch {
 		case cerr != nil:
 			reason, msg = leaderdist.ReasonFailed, ldFailure(cerr.Error())

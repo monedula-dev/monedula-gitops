@@ -33,9 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Leader distribution across racks (operator):** on a cluster that declares
   `spec.defaults.replicaPlacement.leaderDistribution.racks`, the operator keeps the preferred
   leaders of every `KafkaTopic` spread across those racks. A skew must persist for `settleTime`
-  (new field, default `30m`, a non-negative Go duration such as `45m` or `1h30m`; used by the
-  operator only) before it is corrected. A reassignment in flight never starts the settle clock, so
-  Self-Balancing Clusters is left to finish first. The operator corrects only when the topic's
+  (new field, default `30m`, a Go duration from the units `ns`, `us`, `ms`, `s`, `m`, `h`, such as
+  `45m` or `1h30m`; zero is written `0s`; used by the operator only) before it is corrected. A
+  reassignment in flight on the topic restarts the settle time, so the skew must persist for
+  `settleTime` after it and Self-Balancing Clusters is left to finish first. The election for a
+  leader that drifted from its preferred replica is tried once per pass. The operator corrects only when the topic's
   reconcile mode is `Enforce` and the topic itself is `Ready`; otherwise it only reports. Once three
   corrections of one topic lie within 24 hours, the next one is refused (`Contested`) until one
   ages out of the window or the policy (racks, `settleTime`) changes. A failure in this step never
@@ -48,7 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Leader skew in `diff`, `verify` and `apply`:** a declared topic whose preferred leaders are
   skewed is reported as the informational finding `LeaderDistributionSkewed`, with the per-rack
   counts and the number of partitions to flip. It does not change any exit code. It is not
-  reported for topics the same plan creates or grows, because `apply` corrects those itself. The
+  reported for topics the same plan creates or grows, because `apply` corrects those itself; it is
+  kept for a topic whose create or grow operation is not applied because of its mode. The
   report has a two-minute limit and, when the cluster-level reads fail, is skipped with a warning.
 - **`doctor` check `leader-distribution`:** fails when a declared rack has no registered broker or
   the principal is not authorized for `Alter` on the cluster; warns when the broker does not report

@@ -367,7 +367,7 @@ func (r *KafkaTopicReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// record is carried over untouched.
 	st.LeaderDistribution = prevLD.DeepCopy()
 	var ld reconcile.LeaderDistributionOutcome
-	if rerr == nil && st.ObservedTopic != nil && !meta.IsStatusConditionTrue(st.Conditions, v1alpha1.CondValidationFailed) {
+	if ldShouldRun(rerr, &st) {
 		// A topic whose own reconcile did not end Ready (a rejected change, an
 		// incomplete apply) is reported on but not corrected.
 		enforce := topic.Spec.Reconciliation != nil && topic.Spec.Reconciliation.Mode == reconcile.ModeEnforce &&

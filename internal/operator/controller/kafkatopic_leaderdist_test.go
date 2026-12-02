@@ -151,6 +151,71 @@ func TestTopicReconcile_LeaderDistributionStateSurvivesAPassWithoutTheEngine(t *
 	assert.Empty(t, k.Calls())
 }
 
+// A topic whose spec fails validation never reaches the engine.
+func TestTopicReconcile_LeaderDistributionDoesNotRunWhenTheSpecFailsValidation(t *testing.T) {
+	s := topicScheme(t)
+	k, tp, c := ldTopicFixture(&metav1.Duration{})
+	tp.Spec.Partitions = -1
+	block := ldPersistedBlock(time.Now().Add(-time.Hour))
+	tp.Status = &v1alpha1.KafkaTopicStatus{LeaderDistribution: block}
+	cl := newTopicFakeClient(t, s, tp, c)
+	probe := &ldProbeClient{Client: k}
+	r := &KafkaTopicReconciler{Client: cl, Scheme: s, Clients: stubFactory{k: probe}}
+
+	_, _ = r.Reconcile(context.Background(), topicReq())
+	got := ldGet(t, cl)
+	require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, v1alpha1.CondValidationFailed))
+	assert.Zero(t, probe.reads, "the engine did not run")
+	assert.True(t, apiequality.Semantic.DeepEqual(block, got.Status.LeaderDistribution), "the block is kept")
+}
+
+func TestLeaderDistributionRunsOnlyForAReconcileThatSucceededWithoutValidationFailure(t *testing.T) {
+	seen := func(conds ...metav1.Condition) *v1alpha1.KafkaTopicStatus {
+		return &v1alpha1.KafkaTopicStatus{ObservedTopic: &v1alpha1.ObservedTopic{}, Conditions: conds}
+	}
+	failed := metav1.Condition{Type: v1alpha1.CondValidationFailed, Status: metav1.ConditionTrue}
+	assert.True(t, ldShouldRun(nil, seen()))
+	assert.False(t, ldShouldRun(errors.New("boom"), seen()), "a failed reconcile")
+	assert.False(t, ldShouldRun(nil, &v1alpha1.KafkaTopicStatus{}), "no observed topic")
+	assert.False(t, ldShouldRun(nil, seen(failed)), "validation failed even though the topic was observed")
+}
+
+// The in-memory record of a topic is dropped when the topic is deleted, so a
+// topic created again under the same name starts with no history.
+func TestTopicReconcile_TheMemoryOfATopicIsForgottenWhenItIsDeleted(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	key := "ns1/orders"
+	remember := func(r *KafkaTopicReconciler) *v1alpha1.TopicLeaderDistributionStatus {
+		before := ldPersistedBlock(now.Add(-2 * time.Hour))
+		next := ldPersistedBlock(now.Add(-2*time.Hour), now.Add(-time.Hour))
+		r.ldMem.remember(key, before, next, now)
+		require.Len(t, r.ldMem.merge(key, before, now).Corrections, 1, "the record is in place")
+		return before
+	}
+
+	t.Run("finalizer path", func(t *testing.T) {
+		k := kafkamock.New(seededTopics("payments.orders"), nil)
+		cl, s := deleteSetup(t, "Orphan", nil, k)
+		r := &KafkaTopicReconciler{Client: cl, Scheme: s, Clients: stubFactory{k: k}}
+		before := remember(r)
+		_, err := r.Reconcile(context.Background(), topicReq())
+		require.NoError(t, err)
+		var got v1alpha1.KafkaTopic
+		require.Error(t, cl.Get(context.Background(), topicReq().NamespacedName, &got), "the object is gone")
+		assert.Equal(t, before, r.ldMem.merge(key, before, now), "a topic created again starts with no history")
+	})
+
+	t.Run("object not found", func(t *testing.T) {
+		s := topicScheme(t)
+		cl := newTopicFakeClient(t, s)
+		r := &KafkaTopicReconciler{Client: cl, Scheme: s, Clients: stubFactory{k: kafkamock.New(nil, nil)}}
+		before := remember(r)
+		_, err := r.Reconcile(context.Background(), topicReq())
+		require.NoError(t, err)
+		assert.Equal(t, before, r.ldMem.merge(key, before, now), "a topic created again starts with no history")
+	})
+}
+
 // ldProbeClient wraps the mock to observe and perturb what the engine does:
 // it counts the engine's reads, panics on demand, and can insist on a live
 // context.

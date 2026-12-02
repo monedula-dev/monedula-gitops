@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/monedula-dev/monedula-gitops/internal/api/v1alpha1"
@@ -141,6 +142,13 @@ func (l *ldMemory) forget(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.m, key)
+}
+
+// ldShouldRun reports whether leader distribution runs after a reconcile of the
+// topic: the reconcile did not fail, the topic exists and its spec was not
+// refused.
+func ldShouldRun(rerr error, st *v1alpha1.KafkaTopicStatus) bool {
+	return rerr == nil && st.ObservedTopic != nil && !meta.IsStatusConditionTrue(st.Conditions, v1alpha1.CondValidationFailed)
 }
 
 func (r *KafkaTopicReconciler) clock() time.Time {
