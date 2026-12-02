@@ -609,7 +609,8 @@ spec:
                       constraints:
                         description: |-
                           constraints selects the source of the placement constraint.
-                          BrokerDefault: the brokers carry a default confluent.placement.constraints.
+                          BrokerDefault: the brokers and controllers set
+                          confluent.log.placement.constraints.
                         enum:
                         - BrokerDefault
                         type: string

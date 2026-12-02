@@ -296,14 +296,15 @@ type ClusterDefaults struct {
 }
 
 // ReplicaPlacementBrokerDefault is the only ReplicaPlacement.Constraints
-// value: the brokers carry a default confluent.placement.constraints.
+// value: the brokers and controllers set confluent.log.placement.constraints.
 const ReplicaPlacementBrokerDefault = "BrokerDefault"
 
 // ReplicaPlacement describes where the cluster's placement constraint comes
 // from. The tool declares the constraint; it never applies it to the brokers.
 type ReplicaPlacement struct {
 	// constraints selects the source of the placement constraint.
-	// BrokerDefault: the brokers carry a default confluent.placement.constraints.
+	// BrokerDefault: the brokers and controllers set
+	// confluent.log.placement.constraints.
 	// +kubebuilder:validation:Enum=BrokerDefault
 	Constraints string `json:"constraints"`
 }

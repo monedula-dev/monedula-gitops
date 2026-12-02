@@ -1,5 +1,6 @@
 # A Confluent Platform cluster whose brokers set a default
-# confluent.placement.constraints (for example a 2.5 DC topology).
+# placement constraint, confluent.log.placement.constraints (for example a 2.5 DC
+# topology). In KRaft the controllers must set it too.
 # replicaPlacement tells monedula-gitops that the constraint decides
 # replication, so it never sends a replication factor to this cluster:
 # defaults.replicationFactor is not allowed here, and topics and mirror topics
