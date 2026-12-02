@@ -39,6 +39,13 @@ func TestBuildReassignRequestCarriesObserversOnTheWire(t *testing.T) {
 		got.SetVersion(version)
 		require.NoError(t, got.ReadFrom(wire))
 
+		if version >= 1 {
+			// The field exists from v1 on, where it defaults to true.
+			assert.False(t, got.AllowReplicationFactorChange,
+				"version %d: the broker must be told to refuse a replication factor change", version)
+		}
+		assert.Equal(t, int32(adminTimeoutMillis), got.TimeoutMillis)
+
 		require.Len(t, got.Topics, 1)
 		assert.Equal(t, "orders", got.Topics[0].Topic)
 		require.Len(t, got.Topics[0].Partitions, 2)
@@ -138,6 +145,24 @@ func listReassignmentsResp(code int16, msg *string, topics map[string][]int32) *
 		resp.Topics = append(resp.Topics, rt)
 	}
 	return resp
+}
+
+func TestBuildListReassignmentsRequestAsksForEveryTopic(t *testing.T) {
+	// Null topics lists every reassignment. An empty, non-null array lists
+	// none, and the answer then reads as "nothing in flight".
+	req := buildListReassignmentsRequest()
+	wire := req.AppendTo(nil)
+
+	var got kmsg.ListPartitionReassignmentsRequest
+	got.SetVersion(req.GetVersion())
+	require.NoError(t, got.ReadFrom(wire))
+	assert.Nil(t, got.Topics, "topics must be null on the wire, not an empty array")
+	assert.Equal(t, int32(adminTimeoutMillis), got.TimeoutMillis)
+
+	// The same on the bytes themselves: after the int32 timeout, a compact
+	// nullable array of length 0 is null and of length 1 is empty.
+	require.Greater(t, len(wire), 4)
+	assert.Equal(t, byte(0), wire[4])
 }
 
 func TestInFlightFromResponse(t *testing.T) {

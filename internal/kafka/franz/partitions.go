@@ -269,6 +269,17 @@ func electionErrFromResponse(topic string, partitions []int32, resp *kmsg.ElectL
 	return errors.Join(errs...)
 }
 
+// buildListReassignmentsRequest builds a request for every reassignment on
+// the cluster. Topics must stay nil: that is null on the wire. An empty,
+// non-nil slice asks about no topic at all, and the broker's empty answer
+// would then read as "nothing in flight".
+func buildListReassignmentsRequest() *kmsg.ListPartitionReassignmentsRequest {
+	req := kmsg.NewPtrListPartitionReassignmentsRequest()
+	req.TimeoutMillis = adminTimeoutMillis
+	req.Topics = nil
+	return req
+}
+
 // HasReassignmentInFlight reports whether any partition of the topic is being
 // reassigned. It asks for every reassignment on the cluster (null topics) and
 // looks for the topic in the answer.
@@ -277,10 +288,7 @@ func electionErrFromResponse(topic string, partitions []int32, resp *kmsg.ElectL
 // empty result without contacting the broker when it is given no topics, so
 // it cannot express "list everything".
 func (c *Client) HasReassignmentInFlight(ctx context.Context, topic string) (bool, error) {
-	req := kmsg.NewPtrListPartitionReassignmentsRequest()
-	req.TimeoutMillis = adminTimeoutMillis
-	req.Topics = nil // null on the wire: list every reassignment
-	resp, err := req.RequestWith(ctx, c.kgo)
+	resp, err := buildListReassignmentsRequest().RequestWith(ctx, c.kgo)
 	if err != nil {
 		return false, fmt.Errorf("listing partition reassignments: %w", err)
 	}
