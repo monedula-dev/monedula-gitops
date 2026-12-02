@@ -250,3 +250,49 @@ func TestCorrectWaitsForNewPartitions(t *testing.T) {
 	assert.Equal(t, OutcomeFailed, res.Outcome)
 	assert.Empty(t, c.Calls())
 }
+
+func TestCorrectSharesClusterStateAcrossTopics(t *testing.T) {
+	// Two topics with the same skewed layout, corrected in one pass. Racks and
+	// leader counts are read once; the second topic's plan sees that the
+	// first one already gave a leader to broker 4, and picks broker 5.
+	layout := []kafka.PartitionLayout{part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5)}
+	c := mock.New([]kafka.TopicState{
+		{Name: "orders", Partitions: 2, Config: map[string]string{ConstraintKey: plainConstraint}},
+		{Name: "payments", Partitions: 2, Config: map[string]string{ConstraintKey: plainConstraint}},
+	}, nil)
+	c.SetBrokerRacks(twoRacks)
+	c.SetTopicLayout("orders", layout)
+	c.SetTopicLayout("payments", layout)
+	w := watch(c)
+
+	state, err := ReadClusterState(context.Background(), w)
+	require.NoError(t, err)
+	opt := fast()
+	opt.Cluster = state
+	for _, topic := range []string{"orders", "payments"} {
+		res, err := Correct(context.Background(), w, topic, racks, opt)
+		require.NoError(t, err)
+		assert.Equal(t, OutcomeCorrected, res.Outcome)
+		assert.Equal(t, []int32{0}, res.Moved)
+	}
+
+	assert.Equal(t, 1, w.reads["BrokerRacks"])
+	assert.Equal(t, 1, w.reads["LeaderCounts"])
+	first, _ := c.TopicLayout(context.Background(), "orders")
+	second, _ := c.TopicLayout(context.Background(), "payments")
+	assert.Equal(t, []int32{4, 1, 2, 5}, first[0].Replicas)
+	assert.Equal(t, []int32{5, 1, 2, 4}, second[0].Replicas, "the first topic's move counts against broker 4")
+	assert.Equal(t, map[int32]int{1: 2, 4: 1, 5: 1}, state.BrokerLeaders)
+}
+
+func TestCorrectLeavesSharedLeaderCountsAloneWhenTheReorderIsRejected(t *testing.T) {
+	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+	c.FailOn("ReassignPartitions", "orders", errors.New("INVALID_REPLICA_ASSIGNMENT"))
+	state, err := ReadClusterState(context.Background(), c)
+	require.NoError(t, err)
+	opt := fast()
+	opt.Cluster = state
+	_, err = Correct(context.Background(), c, "orders", racks, opt)
+	require.Error(t, err)
+	assert.Equal(t, map[int32]int{1: 2}, state.BrokerLeaders)
+}

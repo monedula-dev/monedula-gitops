@@ -59,6 +59,38 @@ type Options struct {
 	Backoff time.Duration
 	// Sleep replaces the pause in tests.
 	Sleep func(ctx context.Context, d time.Duration) error
+	// Cluster is the cluster-wide state, read once by a caller that corrects
+	// several topics in one pass. When nil, Correct reads it itself. When set,
+	// Correct reads nothing cluster-wide and, once a reorder is accepted,
+	// moves Cluster.BrokerLeaders as its plan did, so the next topic is
+	// planned on them.
+	Cluster *ClusterState
+}
+
+// ClusterState is what Correct needs to know about the cluster rather than
+// about one topic.
+type ClusterState struct {
+	// BrokerRacks is broker id -> rack.
+	BrokerRacks map[int32]string
+	// BrokerLeaders is broker id -> partitions led cluster-wide.
+	BrokerLeaders map[int32]int
+}
+
+// ReadClusterState reads the broker racks and the cluster-wide leader counts.
+// The latter lists every topic, which is why a pass does it once.
+func ReadClusterState(ctx context.Context, adm kafka.PartitionAdmin) (*ClusterState, error) {
+	var s ClusterState
+	var err error
+	if s.BrokerRacks, err = adm.BrokerRacks(ctx); err != nil {
+		return nil, fmt.Errorf("reading broker racks: %w", err)
+	}
+	if s.BrokerLeaders, err = adm.LeaderCounts(ctx); err != nil {
+		return nil, fmt.Errorf("reading leader counts: %w", err)
+	}
+	if s.BrokerLeaders == nil {
+		s.BrokerLeaders = map[int32]int{}
+	}
+	return &s, nil
 }
 
 func (o Options) withDefaults() Options {
@@ -81,18 +113,23 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
-// observe reads everything the planner needs.
-func observe(ctx context.Context, adm Admin, topic string, racks []string) (Input, error) {
+// observe reads everything the planner needs. The cluster-wide part comes
+// from cluster when the caller supplied it.
+func observe(ctx context.Context, adm Admin, topic string, racks []string, cluster *ClusterState) (Input, error) {
 	in := Input{Racks: racks}
 	var err error
-	if in.BrokerRacks, err = adm.BrokerRacks(ctx); err != nil {
+	if cluster != nil {
+		in.BrokerRacks, in.BrokerLeaders = cluster.BrokerRacks, cluster.BrokerLeaders
+	} else if in.BrokerRacks, err = adm.BrokerRacks(ctx); err != nil {
 		return in, err
 	}
 	if in.Partitions, err = adm.TopicLayout(ctx, topic); err != nil {
 		return in, err
 	}
-	if in.BrokerLeaders, err = adm.LeaderCounts(ctx); err != nil {
-		return in, err
+	if cluster == nil {
+		if in.BrokerLeaders, err = adm.LeaderCounts(ctx); err != nil {
+			return in, err
+		}
 	}
 	entries, err := adm.DescribeTopicConfigs(ctx, topic)
 	if err != nil {
@@ -122,6 +159,22 @@ func settled(in Input, minPartitions int) error {
 	return nil
 }
 
+// moveLeaders counts each planned move in leaders, the way the planner counts
+// it: one leader less for the old first replica, one more for the new.
+func moveLeaders(leaders map[int32]int, before []kafka.PartitionLayout, plan []kafka.PartitionAssignment) {
+	for _, a := range plan {
+		for _, p := range before {
+			if p.Partition != a.Partition {
+				continue
+			}
+			if leaders[p.Replicas[0]] > 0 {
+				leaders[p.Replicas[0]]--
+			}
+			leaders[a.Replicas[0]]++
+		}
+	}
+}
+
 // inFlightDetail explains a Deferred outcome.
 const inFlightDetail = "a partition reassignment is in flight"
 
@@ -143,6 +196,9 @@ const inFlightDetail = "a partition reassignment is in flight"
 // layout is read and again right before the reorder is submitted.
 func Correct(ctx context.Context, adm Admin, topic string, racks []string, opt Options) (Result, error) {
 	opt = opt.withDefaults()
+	if opt.Cluster != nil && opt.Cluster.BrokerLeaders == nil {
+		opt.Cluster.BrokerLeaders = map[int32]int{}
+	}
 	failed := func(res Result, err error) (Result, error) {
 		res.Outcome = OutcomeFailed
 		return res, err
@@ -158,7 +214,7 @@ func Correct(ctx context.Context, adm Admin, topic string, racks []string, opt O
 
 	var in Input
 	for attempt := 1; ; attempt++ {
-		in, err = observe(ctx, adm, topic, racks)
+		in, err = observe(ctx, adm, topic, racks, opt.Cluster)
 		if err == nil {
 			err = settled(in, opt.MinPartitions)
 		}
@@ -198,6 +254,9 @@ func Correct(ctx context.Context, adm Admin, topic string, racks []string, opt O
 			return failed(res, fmt.Errorf("reordering replicas of topic %q: %w", topic, err))
 		}
 		res.Outcome = OutcomeCorrected
+		if opt.Cluster != nil {
+			moveLeaders(opt.Cluster.BrokerLeaders, in.Partitions, plan)
+		}
 	}
 
 	// Elect wherever the leader is not the preferred replica: every reordered
@@ -214,6 +273,7 @@ func Correct(ctx context.Context, adm Admin, topic string, racks []string, opt O
 		}
 	}
 	if len(elect) > 0 {
+		// No in-flight check on the election-only path: an election moves no data.
 		var electErr error
 		for attempt := 1; ; attempt++ {
 			if electErr = adm.ElectPreferredLeaders(ctx, topic, elect); electErr == nil || attempt >= opt.Attempts {
