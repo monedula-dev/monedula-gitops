@@ -101,6 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       integration: ${{ steps.cells.outputs.integration }}
+      rack: ${{ steps.cells.outputs.rack }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -110,6 +111,8 @@ jobs:
         run: |
           cells=$(go run ./hack/matrix-cells -tier=integration)
           echo "integration=$cells" >> "$GITHUB_OUTPUT"
+          rack=$(go run ./hack/matrix-cells -tier=e2e -profile=multi-rack)
+          echo "rack=$rack" >> "$GITHUB_OUTPUT"
   # Container-backed adapter tests, once per broker version the project claims to
   # support. Until this existed, `go test -race ./...` skipped every one of them:
   # they sit behind the `integration` build tag, so no container had ever started
@@ -162,3 +165,65 @@ jobs:
         run: go test -tags integration ./... -v -timeout 25m -count=1
         env:
           MONEDULA_MATRIX_CELL: ${{ matrix.cell }}
+  # Leader distribution on topics with observers relies on an undocumented
+  # Confluent Server wire field: tagged field 10000 ("Observers") on the
+  # metadata response and the partition reassignment request (see
+  # internal/kafka/franz/observers.go). Nothing guarantees it stays put, so
+  # this job runs the multi-rack scenarios against a real multi-broker
+  # Confluent Server cluster, once per supported Confluent line, on every pull
+  # request. The nightly e2e workflow runs the same cells; this job exists so
+  # that a version bump or a client-library upgrade is gated, not discovered
+  # the next morning.
+  replica-placement-matrix:
+    needs: matrix
+    runs-on: ubuntu-latest
+    # A cell takes about 25s once the images are pulled; the pull of a large
+    # Confluent Server image dominates. The test step has its own -timeout 25m,
+    # so the job limit leaves room for checkout, build and pulls before it.
+    timeout-minutes: 40
+    strategy:
+      # One Confluent line breaking must not hide the others.
+      fail-fast: false
+      matrix:
+        cell: ${{ fromJSON(needs.matrix.outputs.rack) }}
+    name: replica placement (${{ matrix.cell }})
+    # See integration-matrix for why the secret is hoisted into env.
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # -count=1: the cell comes from an environment variable, which go test's
+      # result cache does not track.
+      # The SKIP check keeps the job from passing vacuously: a profile typo or
+      # a missing capability would skip every scenario and still exit 0.
+      # pipefail makes a failing `go test` fail the step through the pipe to
+      # tee; the SKIP check below only runs when the tests themselves passed.
+      - name: Multi-rack scenarios
+        run: |
+          set -o pipefail
+          go test -tags e2e ./test/e2e/cli/ -run '^TestMultiRackScenarios$' -v -timeout 25m -count=1 2>&1 | tee rack.log
+          if grep -q -- '--- SKIP' rack.log; then
+            echo "a multi-rack scenario was skipped for cell ${{ matrix.cell }}; the observers wire field was not verified"
+            exit 1
+          fi
+        env:
+          MONEDULA_MATRIX_CELL: ${{ matrix.cell }}
+      # The harness writes compose-logs/ itself before tearing the stack down
+      # (see the same step in e2e.yml).
+      - name: Upload compose logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-logs-${{ matrix.cell }}
+          path: compose-logs/
+          retention-days: 7
+          if-no-files-found: warn
