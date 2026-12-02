@@ -211,10 +211,10 @@ func TestLeaderFindingsClusterLevelFailureWarnsOnceAndStops(t *testing.T) {
 
 func TestLeaderFindingsATopicFailureDoesNotStopTheOthers(t *testing.T) {
 	buf := captureLog(t)
-	plan, k, live := reportFixture()
+	plan, _, live := reportFixture()
 	// A second skewed topic after the one that fails.
 	live = append(live, kafka.TopicState{Name: "skewed2", Partitions: 2, Config: map[string]string{leaderdist.ConstraintKey: reportConstraint}})
-	k = kafkamock.New(live, nil)
+	k := kafkamock.New(live, nil)
 	k.SetBrokerRacks(map[int32]string{1: "dc1", 2: "dc1", 4: "dc2", 5: "dc2"})
 	k.SetTopicLayout("skewed", []kafka.PartitionLayout{reportPart(0, 1, 2, 4, 5), reportPart(1, 1, 2, 4, 5)})
 	k.SetTopicLayout("skewed2", []kafka.PartitionLayout{reportPart(0, 1, 2, 4, 5), reportPart(1, 1, 2, 4, 5)})

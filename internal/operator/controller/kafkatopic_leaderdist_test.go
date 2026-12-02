@@ -459,7 +459,7 @@ func TestTopicReconcile_AStaleObjectWithoutTheLastCorrectionDoesNotCorrectAgain(
 	after := ldGet(t, cl).Status.LeaderDistribution
 	require.Len(t, after.Corrections, 1, "the remembered correction is back in the history")
 	require.NotNil(t, after.SkewedSince)
-	assert.True(t, after.SkewedSince.Time.After(clock.Add(-time.Second)), "the settle clock restarted")
+	assert.True(t, after.SkewedSince.After(clock.Add(-time.Second)), "the settle clock restarted")
 }
 
 func TestTopicReconcile_LeaderDistributionIsNotEnforcedInDetectOnly(t *testing.T) {
