@@ -1,5 +1,4 @@
 # Leader distribution spike cluster (throwaway, DEV ONLY, PLAINTEXT, no auth).
-# See docs/design/2026-12-01-leader-distribution-phase2-spike-plan.md.
 #
 # A 2.5 DC shape on one Docker network, KRaft, Confluent Server:
 #   controller        - node 9, controller only (the ".5" site)

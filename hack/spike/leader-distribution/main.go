@@ -1,8 +1,7 @@
 //go:build spike
 
 // Command leader-distribution is a throwaway probe for the leader distribution
-// spike (docs/design/2026-12-01-leader-distribution-phase2-spike-plan.md). It
-// uses the same admin client (franz-go kadm) the product would use, so a
+// spike. It uses the same admin client (franz-go kadm) the product would use, so a
 // broker rejection seen here is the rejection the product would get.
 //
 //	go run -tags spike ./hack/spike/leader-distribution -brokers localhost:19091 show   <topic>
