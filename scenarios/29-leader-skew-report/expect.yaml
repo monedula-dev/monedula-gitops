@@ -1,0 +1,29 @@
+steps:
+  # Created outside the tool: skewed, and apply has no create or grow
+  # operation for it.
+  - run: exec
+    exec:
+      service: dc1-1
+      command: ["kafka-topics", "--bootstrap-server", "localhost:9092", "--create", "--topic", "imported", "--partitions", "6"]
+    expect: { exitCode: 0 }
+  - run: diff
+    expect:
+      exitCode: 0
+      outputContains:
+        - "LeaderDistributionSkewed"
+        - "dc1=6 dc2=0"
+  - run: verify
+    expect:
+      exitCode: 0
+      outputContains:
+        - "LeaderDistributionSkewed"
+  - run: apply
+    expect: { exitCode: 0 }
+# apply changed nothing: every preferred leader is still in dc1.
+liveState:
+  topics:
+    - name: imported
+  leaderDistribution:
+    - topic: imported
+      preferredLeadersByRack: { dc1: 6, dc2: 0 }
+      leadersByRack: { dc1: 6, dc2: 0 }

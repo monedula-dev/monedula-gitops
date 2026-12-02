@@ -15,19 +15,32 @@
 package clie2e
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/monedula-dev/monedula-gitops/internal/api/v1alpha1"
 	"github.com/monedula-dev/monedula-gitops/internal/e2e"
+	"github.com/monedula-dev/monedula-gitops/internal/kafka/franz"
+	"github.com/monedula-dev/monedula-gitops/internal/leaderdist"
+	"github.com/monedula-dev/monedula-gitops/internal/loader"
 	"github.com/monedula-dev/monedula-gitops/internal/matrix"
+	"github.com/monedula-dev/monedula-gitops/internal/operator/reconcile"
+	"github.com/monedula-dev/monedula-gitops/internal/secrets"
 )
 
 // binPath holds the compiled monedula-gitops binary path. It is set by
@@ -993,6 +1006,7 @@ func TestMultiRackScenarios(t *testing.T) {
 	scenarios := []string{
 		filepath.Join(repoRoot, "scenarios", "27-leader-distribution"),
 		filepath.Join(repoRoot, "scenarios", "28-leader-distribution-observers"),
+		filepath.Join(repoRoot, "scenarios", "29-leader-skew-report"),
 	}
 	for _, sd := range scenarios {
 		sd := sd
@@ -1001,4 +1015,102 @@ func TestMultiRackScenarios(t *testing.T) {
 			runCLIScenario(t, sd, stack)
 		})
 	}
+
+	t.Run("operator-engine", func(t *testing.T) {
+		runLeaderDistributionEngine(t, stack)
+	})
+}
+
+// runLeaderDistributionEngine drives the operator's leader distribution engine
+// against the multi-rack cluster with a controlled clock. No Kubernetes is
+// involved: the engine takes the previous status and returns the next.
+func runLeaderDistributionEngine(t *testing.T, stack composeStack) {
+	ctx := context.Background()
+	for _, topic := range []string{"engine-enforce", "engine-detect"} {
+		out, code := composeExec(stack, "dc1-1", []string{"kafka-topics", "--bootstrap-server", "localhost:9092",
+			"--create", "--topic", topic, "--partitions", "6"})
+		require.Equalf(t, 0, code, "creating %s: %s", topic, out)
+	}
+
+	objs, err := loader.Load(loader.Options{Filenames: []string{filepath.Join(stack.profileDir, "cluster.yaml")}})
+	require.NoError(t, err)
+	var cluster *v1alpha1.KafkaCluster
+	for _, o := range objs {
+		if o.Cluster != nil {
+			cluster = o.Cluster
+		}
+	}
+	require.NotNil(t, cluster)
+	client, err := franz.New(cluster, secrets.FileEnvResolver{})
+	require.NoError(t, err)
+	defer client.Close()
+
+	mk := func(name string) *v1alpha1.KafkaTopic {
+		kt := &v1alpha1.KafkaTopic{}
+		kt.Name, kt.Namespace, kt.Generation = name, "default", 1
+		kt.Spec.TopicName = name
+		return kt
+	}
+	pass := func(kt *v1alpha1.KafkaTopic, prev *v1alpha1.KafkaTopicStatus, now time.Time, enforce bool) v1alpha1.KafkaTopicStatus {
+		st := v1alpha1.KafkaTopicStatus{}
+		var prevLD *v1alpha1.TopicLeaderDistributionStatus
+		if prev != nil {
+			st.Conditions = append([]metav1.Condition(nil), prev.Conditions...)
+			prevLD = prev.LeaderDistribution
+		}
+		reconcile.ReconcileLeaderDistribution(ctx, &st, prevLD, kt, cluster, client, now, enforce)
+		return st
+	}
+	reason := func(st v1alpha1.KafkaTopicStatus) string {
+		c := meta.FindStatusCondition(st.Conditions, v1alpha1.CondLeaderDistribution)
+		require.NotNil(t, c)
+		return c.Reason + ": " + c.Message
+	}
+	start := time.Now()
+	skewed := map[string]int32{"dc1": 6, "dc2": 0}
+	even := map[string]int32{"dc1": 3, "dc2": 3}
+
+	// Enforce: wait for the settle time, then correct, then stay balanced.
+	kt := mk("engine-enforce")
+	var st1 v1alpha1.KafkaTopicStatus
+	// Metadata of a topic created a moment ago may lag; the first pass is
+	// read-only, so it is retried until it sees the layout.
+	require.Eventually(t, func() bool {
+		st1 = pass(kt, nil, start, true)
+		return strings.HasPrefix(reason(st1), leaderdist.ReasonSkewed)
+	}, 30*time.Second, time.Second, "first pass never saw the skew")
+	require.NotNil(t, st1.LeaderDistribution)
+	assert.Equal(t, skewed, st1.LeaderDistribution.PreferredLeadersByRack)
+	require.NotNil(t, st1.LeaderDistribution.SkewedSince)
+
+	st2 := pass(kt, &st1, start.Add(10*time.Minute), true)
+	require.Truef(t, strings.HasPrefix(reason(st2), leaderdist.ReasonSkewed), "inside the settle time: %s", reason(st2))
+	assert.Equal(t, skewed, st2.LeaderDistribution.PreferredLeadersByRack, "nothing changed inside the settle time")
+
+	st3 := pass(kt, &st2, start.Add(31*time.Minute), true)
+	require.Truef(t, strings.HasPrefix(reason(st3), leaderdist.ReasonCorrected), "after the settle time: %s", reason(st3))
+	assert.Equal(t, even, st3.LeaderDistribution.PreferredLeadersByRack)
+	assert.Len(t, st3.LeaderDistribution.Corrections, 1)
+	assert.Nil(t, st3.LeaderDistribution.SkewedSince)
+
+	// Leaders follow the election; give the broker a moment.
+	var st4 v1alpha1.KafkaTopicStatus
+	require.Eventually(t, func() bool {
+		st4 = pass(kt, &st3, start.Add(36*time.Minute), true)
+		return strings.HasPrefix(reason(st4), leaderdist.ReasonBalanced) &&
+			reflect.DeepEqual(st4.LeaderDistribution.LeadersByRack, even)
+	}, 30*time.Second, time.Second, "leaders never followed the preferred replicas")
+	assert.Len(t, st4.LeaderDistribution.Corrections, 1, "a balanced pass adds no correction")
+
+	// DetectOnly: reported, never corrected, however long it lasts.
+	kd := mk("engine-detect")
+	var d1 v1alpha1.KafkaTopicStatus
+	require.Eventually(t, func() bool {
+		d1 = pass(kd, nil, start, false)
+		return strings.HasPrefix(reason(d1), leaderdist.ReasonSkewed)
+	}, 30*time.Second, time.Second)
+	d2 := pass(kd, &d1, start.Add(3*time.Hour), false)
+	require.Truef(t, strings.HasPrefix(reason(d2), leaderdist.ReasonSkewed), "detect only: %s", reason(d2))
+	assert.Equal(t, skewed, d2.LeaderDistribution.PreferredLeadersByRack)
+	assert.Empty(t, d2.LeaderDistribution.Corrections)
 }
