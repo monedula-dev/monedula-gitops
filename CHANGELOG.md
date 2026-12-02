@@ -29,10 +29,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `spec.leaderDistribution.enabled: false`. A topic whose layout does not match its placement
   constraint is skipped, and `apply` prints the reason. A failure in this step is reported and does
   not fail the run, and a later run does not retry that topic. It needs the cluster-level `Alter`
-  permission. Only topics changed by the run are corrected; continuous correction, the operator,
-  `diff` and `verify` reporting, status and the `doctor` check are not part of this release.
+  permission. The CLI corrects only topics changed by the run; the operator corrects the rest.
+- **Leader distribution across racks (operator):** on a cluster that declares
+  `spec.defaults.replicaPlacement.leaderDistribution.racks`, the operator keeps the preferred
+  leaders of every `KafkaTopic` spread across those racks. A skew must persist for `settleTime`
+  (new field, default `30m`, a non-negative Go duration such as `45m` or `1h30m`; used by the
+  operator only) before it is corrected. A reassignment in flight never starts the settle clock, so
+  Self-Balancing Clusters is left to finish first. The operator corrects only when the topic's
+  reconcile mode is `Enforce` and the topic itself is `Ready`; otherwise it only reports. Once three
+  corrections of one topic lie within 24 hours, the next one is refused (`Contested`) until one
+  ages out of the window or the policy (racks, `settleTime`) changes. A failure in this step never
+  fails the topic reconcile and never changes `Ready`. `status.leaderDistribution` carries the
+  per-rack counts and the correction history, and the new `LeaderDistribution` condition reports
+  `Balanced`, `Skewed`, `Corrected`, `Contested`, `Skipped` or `Failed`. The condition is
+  informational and does not affect `Ready`. Corrections the operator made but could not write to
+  status are remembered in memory (lost on restart) and still count for settle time and flap
+  detection. The operator's principal needs `Alter` on the cluster.
+- **Leader skew in `diff`, `verify` and `apply`:** a declared topic whose preferred leaders are
+  skewed is reported as the informational finding `LeaderDistributionSkewed`, with the per-rack
+  counts and the number of partitions to flip. It does not change any exit code. It is not
+  reported for topics the same plan creates or grows, because `apply` corrects those itself. The
+  report has a two-minute limit and, when the cluster-level reads fail, is skipped with a warning.
+- **`doctor` check `leader-distribution`:** fails when a declared rack has no registered broker or
+  the principal is not authorized for `Alter` on the cluster; warns when the broker does not report
+  authorized operations or the probe fails; skipped when no racks are declared.
 
 ### Changed
+- **Leader distribution:** a topic with a replica on a broker that is not registered is now
+  skipped (`ReplicaBrokerOffline`) instead of having its leader re-pointed, and a partition without
+  a leader is not treated as a drifted leader.
 - **Quickstarts and test matrix:** Confluent Platform images move to their latest patch
   releases: 8.3.1 → 8.3.3, 8.0.7 → 8.0.9, 7.9.9 → 7.9.11, 7.6.13 → 7.6.15 (`cp-kafka`,
   `cp-server`, `cp-schema-registry`), and `apache/kafka` 4.3.1 → 4.3.2. CP 8.3.3 bundles

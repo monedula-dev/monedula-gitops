@@ -106,7 +106,8 @@ const (
 
 	// LeaderDistributionSkewed: the preferred leaders of the topic are not
 	// spread evenly across the racks its cluster declares (informational, see
-	// Informational). The operator corrects it; the CLI only reports it.
+	// Informational). The operator corrects it. The CLI corrects only topics
+	// it creates or grows in the same run and reports the rest.
 	LeaderDistributionSkewed Action = "LeaderDistributionSkewed"
 )
 
