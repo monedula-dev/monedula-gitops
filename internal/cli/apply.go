@@ -42,11 +42,22 @@ func newApplyCmd() *cobra.Command {
 			// candidates are deleted iff the flag is given. The operator path uses
 			// per-resource spec.prune consent instead.
 			res := executor.Apply(ctx, clients, ops, executor.Approvals{Delete: allowDelete, Destructive: allowDestructive, Prune: prune})
+			// The result is rendered and written before anything else runs, so
+			// nothing after it can lose it.
 			rendered, rerr := output.RenderApplyResult(res, f.output, plan.SelectedCluster)
+			var werr error
+			if rerr == nil {
+				_, werr = cmd.OutOrStdout().Write(rendered)
+			}
+			// Leader distribution for topics this run created or grew. On
+			// stderr so --output json on stdout stays parseable. It runs
+			// whatever happened to the rendering, bounded by its own deadline,
+			// and never changes the exit code.
+			correctLeaderDistribution(ctx, cmd.ErrOrStderr(), plan, clients.Kafka, res)
 			if rerr != nil {
 				return &ExitError{Code: 2, Msg: rerr.Error()}
 			}
-			if _, werr := cmd.OutOrStdout().Write(rendered); werr != nil {
+			if werr != nil {
 				return &ExitError{Code: 2, Msg: werr.Error()}
 			}
 			logger.Info("apply finished", "cluster", plan.SelectedCluster, "operations", len(ops), "ok", res.OK())

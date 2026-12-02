@@ -1391,3 +1391,41 @@ func TestBuildFallbackPreservesSchemaWarnings(t *testing.T) {
 		t.Fatalf("warnings not sorted: %v", r.Warnings)
 	}
 }
+
+func TestBuildOmitsRFUnderClusterReplicaPlacement(t *testing.T) {
+	// A cluster that declares defaults.replicaPlacement has a broker-level
+	// placement constraint: no topic config carries it, yet validation rejects
+	// any spec.replicationFactor on that cluster, for topics and mirror topics
+	// alike. Import must not emit one.
+	snap := importer.Snapshot{
+		Topics: []importer.TopicSnapshot{
+			{Name: "plain", Partitions: 6, ReplicationFactor: 4},
+		},
+		Mirrors: []importer.MirrorSnapshot{
+			{Name: "mirrored", LinkName: "prod-to-dr", SourceTopicName: "mirrored", Status: "ACTIVE", ReplicationFactor: 4},
+		},
+	}
+	r := importer.Build(snap, "prod", nil, nil, importer.BuildOptions{ClusterReplicaPlacement: true})
+
+	if len(r.Topics) != 1 {
+		t.Fatalf("want 1 topic, got %d", len(r.Topics))
+	}
+	if rf := r.Topics[0].Spec.ReplicationFactor; rf != nil {
+		t.Fatalf("topic on a replica-placement cluster must omit RF, got %d", *rf)
+	}
+	if len(r.Mirrors) != 1 {
+		t.Fatalf("want 1 mirror topic, got %d", len(r.Mirrors))
+	}
+	if rf := r.Mirrors[0].Spec.ReplicationFactor; rf != nil {
+		t.Fatalf("mirror topic on a replica-placement cluster must omit RF, got %d", *rf)
+	}
+
+	// Control: without the declaration the same snapshot keeps both.
+	r = importer.Build(snap, "prod", nil, nil, importer.BuildOptions{})
+	if rf := r.Topics[0].Spec.ReplicationFactor; rf == nil || *rf != 4 {
+		t.Fatalf("topic RF must be emitted without replica placement, got %v", rf)
+	}
+	if rf := r.Mirrors[0].Spec.ReplicationFactor; rf == nil || *rf != 4 {
+		t.Fatalf("mirror topic RF must be emitted without replica placement, got %v", rf)
+	}
+}

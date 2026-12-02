@@ -1,0 +1,27 @@
+steps:
+  # A plain reassignment request is rejected for this topic. The product must
+  # read the observers from the broker's metadata and send them back in the
+  # same tagged field (10000) for the reorder to be accepted.
+  - run: apply
+    expect:
+      exitCode: 0
+      outputContains:
+        - "CreateTopic"
+        - "leader distribution: topic ledger: corrected 3 partition(s) (dc1=3 dc2=3)"
+  - run: verify
+    expect: { exitCode: 0 }
+  # Independent of the product's own reader: the broker tool still shows two
+  # observers on each of the six partitions.
+  - run: exec
+    exec:
+      service: dc1-1
+      command: ["bash", "-c", "n=$(kafka-topics --bootstrap-server localhost:9092 --describe --topic ledger | grep -Ec 'Observers: [0-9]+,[0-9]+'); echo \"partitions with two observers: $n\"; test \"$n\" = 6"]
+    expect: { exitCode: 0, outputContains: ["partitions with two observers: 6"] }
+liveState:
+  topics:
+    - name: ledger
+  leaderDistribution:
+    - topic: ledger
+      preferredLeadersByRack: { dc1: 3, dc2: 3 }
+      leadersByRack: { dc1: 3, dc2: 3 }
+      observersPerPartition: 2

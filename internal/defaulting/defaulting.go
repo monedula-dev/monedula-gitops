@@ -26,16 +26,16 @@ func Topic(tp *v1alpha1.KafkaTopic, clusterDefaults *v1alpha1.ClusterDefaults) {
 	if tp.Spec.Reconciliation.Mode == "" {
 		tp.Spec.Reconciliation.Mode = "Enforce"
 	}
-	// Apply the cluster-level default replication factor ONLY when the topic both
-	// omits its own and does not configure Confluent replica-placement
-	// constraints. Replication factor is mutually exclusive with placement
-	// constraints, so a placement-constrained topic must keep RF unset (the broker
-	// derives replication from the constraint). This guarantees there is always a
-	// way to NOT set RF: omit spec.replicationFactor (and, if a cluster default
-	// exists, declare a placement constraint or simply leave it -- an omitted RF
-	// is sent to Kafka as -1, "use the broker default / placement").
+	// Apply the cluster-level default replication factor ONLY when the topic
+	// omits its own and nothing says a placement constraint decides replication:
+	// neither the topic's own confluent.placement.constraints config nor the
+	// cluster's defaults.replicaPlacement declaration (a broker-level
+	// constraint the topic manifest cannot show). Replication factor is mutually
+	// exclusive with placement constraints, so such a topic must keep RF unset;
+	// an omitted RF is sent to Kafka as -1, "use the broker default / placement".
 	_, hasPlacement := tp.Spec.Config[placementConstraintsKey]
-	if tp.Spec.ReplicationFactor == nil && !hasPlacement && clusterDefaults != nil && clusterDefaults.ReplicationFactor != nil {
+	if tp.Spec.ReplicationFactor == nil && !hasPlacement && !clusterDefaults.HasReplicaPlacement() &&
+		clusterDefaults != nil && clusterDefaults.ReplicationFactor != nil {
 		// Allocate a new int and take its address; never alias the cluster's
 		// pointer, otherwise mutating one topic could affect another.
 		rf := *clusterDefaults.ReplicationFactor

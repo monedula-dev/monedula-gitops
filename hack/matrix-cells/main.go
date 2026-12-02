@@ -8,6 +8,7 @@
 // Usage:
 //
 //	go run ./hack/matrix-cells -tier=integration   # ["ak-3.9","ak-4.0",...]
+//	go run ./hack/matrix-cells -tier=e2e -profile=multi-rack   # only that profile's cells
 //	go run ./hack/matrix-cells -readme=README.md   # rewrite the block in place
 package main
 
@@ -28,12 +29,13 @@ const (
 
 func main() {
 	tier := flag.String("tier", "", "print the cell ids for this tier as a JSON array (integration|e2e)")
+	profile := flag.String("profile", "", "with -tier: only the cells pinned to this compose profile")
 	readme := flag.String("readme", "", "rewrite the generated version-matrix block in this markdown file")
 	flag.Parse()
 
 	switch {
 	case *tier != "":
-		out, err := tierJSON(*tier)
+		out, err := tierJSON(*tier, *profile)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -51,15 +53,17 @@ func main() {
 }
 
 // tierJSON renders the tier's cell ids as a single-line JSON array, the shape
-// GitHub Actions' fromJSON expects in a job output.
-func tierJSON(tier string) (string, error) {
-	cells := matrix.ForTier(tier)
-	if len(cells) == 0 {
-		return "", fmt.Errorf("matrix-cells: no cells in tier %q", tier)
+// GitHub Actions' fromJSON expects in a job output. A non-empty profile keeps
+// only the cells pinned to that compose profile.
+func tierJSON(tier, profile string) (string, error) {
+	ids := []string{}
+	for _, c := range matrix.ForTier(tier) {
+		if profile == "" || c.Profile == profile {
+			ids = append(ids, c.ID)
+		}
 	}
-	ids := make([]string, 0, len(cells))
-	for _, c := range cells {
-		ids = append(ids, c.ID)
+	if len(ids) == 0 {
+		return "", fmt.Errorf("matrix-cells: no cells in tier %q with profile %q", tier, profile)
 	}
 	b, err := json.Marshal(ids)
 	if err != nil {

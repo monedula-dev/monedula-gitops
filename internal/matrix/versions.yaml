@@ -6,7 +6,7 @@
 #   - the e2e tier (test/e2e/cli)
 #
 # Cell-to-profile rule: a cell WITHOUT `profile` runs every compose profile
-# EXCEPT the profile-pinned ones (auth-mds, cluster-link). A profile-pinned cell
+# EXCEPT the profile-pinned ones (auth-mds, cluster-link, multi-rack). A profile-pinned cell
 # runs ONLY its own profile's scenarios, and those profiles run only under a
 # cell that names them. This keeps MDS on its pinned cp-server line, and cluster
 # linking on a Confluent Server image, without dropping them from the suite.
@@ -101,3 +101,37 @@ cells:
     profile: cluster-link
     tiers: [e2e]
     capabilities: [topics, acls, cluster-linking]
+
+  # Multi-rack Confluent Server with a broker-level placement constraint: one
+  # cell per supported Confluent Platform line. Leader distribution on topics
+  # with observers depends on an undocumented wire field (tagged field 10000,
+  # internal/kafka/franz/observers.go); these cells verify it against a real
+  # broker of each line. internal/matrix TestEveryConfluentLineHasAMultiRackCell
+  # keeps this list in step with the cp-* cells above.
+  - id: cp-7.6-rack
+    family: confluent
+    image: confluentinc/cp-server:7.6.15
+    profile: multi-rack
+    tiers: [e2e]
+    capabilities: [topics, replica-placement]
+
+  - id: cp-7.9-rack
+    family: confluent
+    image: confluentinc/cp-server:7.9.11
+    profile: multi-rack
+    tiers: [e2e]
+    capabilities: [topics, replica-placement]
+
+  - id: cp-8.0-rack
+    family: confluent
+    image: confluentinc/cp-server:8.0.9
+    profile: multi-rack
+    tiers: [e2e]
+    capabilities: [topics, replica-placement]
+
+  - id: cp-8.3-rack
+    family: confluent
+    image: confluentinc/cp-server:8.3.3
+    profile: multi-rack
+    tiers: [e2e]
+    capabilities: [topics, replica-placement]

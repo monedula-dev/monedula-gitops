@@ -1,0 +1,5 @@
+title: Leader distribution on a topic with observers
+modes: [cli]
+cluster: multi-rack
+summary: A topic whose placement constraint has observers is rebalanced without touching them. This is the scenario that verifies Confluent's undocumented observers wire field on each supported Confluent Server line.
+requires: [replica-placement]

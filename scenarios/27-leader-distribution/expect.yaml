@@ -1,0 +1,28 @@
+steps:
+  # The broker puts all six preferred leaders in dc1 (the first rack of the
+  # constraint). apply creates the topic, then flips three of them to dc2.
+  - run: apply
+    expect:
+      exitCode: 0
+      outputContains:
+        - "CreateTopic"
+        - "leader distribution: topic orders: corrected 3 partition(s) (dc1=3 dc2=3)"
+  # The reorder is not drift: the manifest declares no replica order.
+  - run: verify
+    expect: { exitCode: 0 }
+  # Two more partitions land in dc1 again (5/3); apply flips one (4/4).
+  - run: apply
+    manifests: manifests-grow
+    flags: ["--allow-destructive"]
+    expect:
+      exitCode: 0
+      outputContains:
+        - "IncreasePartitions"
+        - "leader distribution: topic orders: corrected 1 partition(s) (dc1=4 dc2=4)"
+liveState:
+  topics:
+    - name: orders
+  leaderDistribution:
+    - topic: orders
+      preferredLeadersByRack: { dc1: 4, dc2: 4 }
+      leadersByRack: { dc1: 4, dc2: 4 }

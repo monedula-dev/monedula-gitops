@@ -1,0 +1,10 @@
+# KafkaCluster config for running the product CLI against the spike cluster.
+apiVersion: gitops.monedula.dev/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: mrc-spike
+spec:
+  bootstrapServers: localhost:19091,localhost:19094
+  defaults:
+    replicaPlacement:
+      constraints: BrokerDefault

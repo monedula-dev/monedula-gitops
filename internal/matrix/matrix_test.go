@@ -2,6 +2,7 @@ package matrix
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,7 +36,7 @@ func TestCellsLoad(t *testing.T) {
 		}
 		for _, capability := range c.Capabilities {
 			assert.Contains(t,
-				[]string{CapTopics, CapACLs, CapQuotas, CapSCRAM, CapSchemaRegistry, CapMDS, CapClusterLinking},
+				[]string{CapTopics, CapACLs, CapQuotas, CapSCRAM, CapSchemaRegistry, CapMDS, CapClusterLinking, CapReplicaPlacement},
 				capability, "cell %q has unknown capability %q", c.ID, capability)
 		}
 		for _, overlay := range c.Overlays {
@@ -51,7 +52,7 @@ func TestCellsLoad(t *testing.T) {
 		// Any other value isn't a typo that fails loudly:
 		// every one of those tests would just skip, go test would exit 0, and the
 		// cell would report a green PASS while running zero of its scenarios.
-		assert.Contains(t, []string{"", "auth-mds", "cluster-link"}, c.Profile,
+		assert.Contains(t, []string{"", "auth-mds", "cluster-link", "multi-rack"}, c.Profile,
 			"cell %q has profile %q, which no e2e runner test recognises — it would silently skip every profile-gated scenario for this cell instead of failing", c.ID, c.Profile)
 	}
 }
@@ -159,4 +160,98 @@ func TestClusterLinkProfileHasACell(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "no e2e cell provides the cluster-link profile")
+}
+
+// The multi-rack profile is reachable only through a cell that names it.
+func TestMultiRackProfileHasCell(t *testing.T) {
+	found := false
+	for _, c := range ForTier(TierE2E) {
+		if c.Profile == "multi-rack" && c.Supports(CapReplicaPlacement) {
+			found = true
+		}
+	}
+	assert.True(t, found, "no e2e cell provides the multi-rack profile")
+}
+
+func imageTag(image string) string {
+	return image[strings.LastIndex(image, ":")+1:]
+}
+
+// Leader distribution on topics with observers depends on an undocumented
+// Confluent Server wire field (tagged field 10000, see
+// internal/kafka/franz/observers.go). Every Confluent Platform version the
+// matrix claims to support must therefore also run the multi-rack scenarios on
+// the matching cp-server image. Adding a Confluent line without its multi-rack
+// cell fails here, so the field is re-verified before the version ships.
+func TestEveryConfluentLineHasAMultiRackCell(t *testing.T) {
+	for _, c := range Cells() {
+		if c.Profile == "multi-rack" {
+			assert.True(t, strings.HasPrefix(c.Image, "confluentinc/cp-server:"),
+				"cell %q: the multi-rack profile needs a cp-server image, got %q", c.ID, c.Image)
+			assert.True(t, c.InTier(TierE2E), "cell %q must be in the e2e tier", c.ID)
+		}
+	}
+	assert.Empty(t, cellsWithoutARackCell(Cells()))
+}
+
+// cellsWithoutARackCell describes every Confluent cell whose version no
+// multi-rack cell runs. Every Confluent cell counts, the profile-pinned ones
+// too: a line the matrix supports only through its MDS or cluster-link cell is
+// still a supported line. Only the multi-rack cells themselves are left out.
+func cellsWithoutARackCell(cells []Cell) []string {
+	rack := map[string]bool{}
+	for _, c := range cells {
+		if c.Profile == "multi-rack" {
+			rack[imageTag(c.Image)] = true
+		}
+	}
+	var missing []string
+	for _, c := range cells {
+		if c.Family != FamilyConfluent || c.Profile == "multi-rack" || rack[imageTag(c.Image)] {
+			continue
+		}
+		missing = append(missing, "cell "+c.ID+" supports Confluent Platform "+imageTag(c.Image)+
+			", but no multi-rack cell runs cp-server:"+imageTag(c.Image))
+	}
+	return missing
+}
+
+func TestCellsWithoutARackCell(t *testing.T) {
+	cells := []Cell{
+		{ID: "ak-4.4", Family: FamilyApache, Image: "apache/kafka:4.4.0"},
+		{ID: "cp-8.3", Family: FamilyConfluent, Image: "confluentinc/cp-kafka:8.3.1"},
+		{ID: "cp-8.3-rack", Family: FamilyConfluent, Image: "confluentinc/cp-server:8.3.1", Profile: "multi-rack"},
+		// Lines present only as a profile-pinned cell.
+		{ID: "cp-7.6-mds", Family: FamilyConfluent, Image: "confluentinc/cp-server:7.6.13", Profile: "auth-mds"},
+		{ID: "cp-8.1-link", Family: FamilyConfluent, Image: "confluentinc/cp-server:8.1.2", Profile: "cluster-link"},
+	}
+	assert.Equal(t, []string{
+		"cell cp-7.6-mds supports Confluent Platform 7.6.13, but no multi-rack cell runs cp-server:7.6.13",
+		"cell cp-8.1-link supports Confluent Platform 8.1.2, but no multi-rack cell runs cp-server:8.1.2",
+	}, cellsWithoutARackCell(cells))
+}
+
+// The multi-rack scenarios require the replica-placement capability; a
+// multi-rack cell without it would bring the stack up and skip them all.
+func TestEveryMultiRackCellDeclaresReplicaPlacement(t *testing.T) {
+	assert.Empty(t, rackCellsWithoutReplicaPlacement(Cells()))
+}
+
+func rackCellsWithoutReplicaPlacement(cells []Cell) []string {
+	var missing []string
+	for _, c := range cells {
+		if c.Profile == "multi-rack" && !c.Supports(CapReplicaPlacement) {
+			missing = append(missing, c.ID)
+		}
+	}
+	return missing
+}
+
+func TestRackCellsWithoutReplicaPlacement(t *testing.T) {
+	cells := []Cell{
+		{ID: "cp-8.3-rack", Profile: "multi-rack", Capabilities: []string{CapTopics, CapReplicaPlacement}},
+		{ID: "cp-8.0-rack", Profile: "multi-rack", Capabilities: []string{CapTopics}},
+		{ID: "cp-8.3", Capabilities: []string{CapTopics}},
+	}
+	assert.Equal(t, []string{"cp-8.0-rack"}, rackCellsWithoutReplicaPlacement(cells))
 }

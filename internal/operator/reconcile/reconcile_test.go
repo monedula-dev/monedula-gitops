@@ -2286,3 +2286,64 @@ func TestReconcilePolicyACLConflictConditionNilView(t *testing.T) {
 		t.Fatalf("ACLConflict condition should be absent when view==nil, got %+v", c)
 	}
 }
+
+// placementCluster is cluster() declaring defaults.replicaPlacement: the
+// brokers carry a default placement constraint, so no replication factor may
+// be sent to it.
+func placementCluster() *v1alpha1.KafkaCluster {
+	cl := cluster()
+	cl.Spec.Defaults = &v1alpha1.ClusterDefaults{
+		ReplicaPlacement: &v1alpha1.ReplicaPlacement{Constraints: v1alpha1.ReplicaPlacementBrokerDefault},
+	}
+	return cl
+}
+
+func TestReconcileTopicReplicationFactorRejectedUnderClusterReplicaPlacement(t *testing.T) {
+	k := kafkamock.New(nil, nil)
+	tp := baseTopic("Enforce")
+	rf := 3
+	tp.Spec.ReplicationFactor = &rf
+
+	st, err := ReconcileTopic(context.Background(), tp, placementCluster(), k, nil, stubResolver{}, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("validation failure is terminal, want nil error, got: %v", err)
+	}
+	if got := k.Calls(); len(got) != 0 {
+		t.Fatalf("rejected topic must not mutate the cluster: calls = %v", got)
+	}
+	if st.Phase != v1alpha1.PhaseError {
+		t.Fatalf("phase = %q, want Error", st.Phase)
+	}
+	vf := k8smeta.FindStatusCondition(st.Conditions, v1alpha1.CondValidationFailed)
+	if vf == nil || vf.Status != metav1.ConditionTrue {
+		t.Fatalf("ValidationFailed = %+v, want True", vf)
+	}
+	if !strings.Contains(vf.Message, "spec.replicationFactor must be omitted") {
+		t.Fatalf("ValidationFailed message = %q", vf.Message)
+	}
+}
+
+func TestReconcileTopicWithoutReplicationFactorCreatesUnderClusterReplicaPlacement(t *testing.T) {
+	k := kafkamock.New(nil, nil)
+	tp := baseTopic("Enforce")
+
+	st, err := ReconcileTopic(context.Background(), tp, placementCluster(), k, nil, stubResolver{}, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if st.Phase != v1alpha1.PhaseReady {
+		t.Fatalf("phase = %q, want Ready", st.Phase)
+	}
+	if got := k.Calls(); len(got) != 1 || got[0] != "CreateTopic payments.orders" {
+		t.Fatalf("calls = %v, want [CreateTopic payments.orders]", got)
+	}
+	// The mock stores the replication factor it was asked to create with: 0
+	// means "not set" (the franz adapter sends it to Kafka as -1).
+	live, err := k.GetTopic(context.Background(), "payments.orders")
+	if err != nil || live == nil {
+		t.Fatalf("created topic not readable: %v", err)
+	}
+	if live.ReplicationFactor != 0 {
+		t.Fatalf("replication factor sent = %d, want 0 (not set)", live.ReplicationFactor)
+	}
+}

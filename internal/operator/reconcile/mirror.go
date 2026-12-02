@@ -68,6 +68,14 @@ func ReconcileMirrorTopic(ctx context.Context, m *v1alpha1.KafkaMirrorTopic, clu
 		setTerminalValidationFailed(kindKafkaMirrorTopic, &st.Conditions, reasonValidationFailed, joinErrMsgs(verrs), m.Generation)
 		return st, nil // terminal: needs a spec change
 	}
+	// A cluster that declares defaults.replicaPlacement must never be sent a
+	// replication factor; refuse exactly like a shape failure, before any REST
+	// call.
+	if err := validation.MirrorReplicaPlacementError(m, cluster); err != nil {
+		st.Phase = v1alpha1.PhaseError
+		setTerminalValidationFailed(kindKafkaMirrorTopic, &st.Conditions, reasonValidationFailed, err.Error(), m.Generation)
+		return st, nil // terminal: needs a spec change
+	}
 
 	// Tenancy checks the effective destination name; the source topic lives on
 	// another cluster and is not tenancy-scoped here.

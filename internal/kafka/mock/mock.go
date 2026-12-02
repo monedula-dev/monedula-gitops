@@ -44,6 +44,11 @@ type Client struct {
 
 	// clusterID is returned by ClusterID; empty means unset (an error).
 	clusterID string
+
+	// Partition layout state for kafka.PartitionAdmin (partitions.go).
+	racks    map[int32]string
+	layouts  map[string][]kafka.PartitionLayout
+	inFlight map[string]bool
 }
 
 // scramEntry is the mock's internal record for one (user, mechanism) SCRAM

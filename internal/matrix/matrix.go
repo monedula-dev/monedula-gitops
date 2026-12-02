@@ -36,13 +36,14 @@ const (
 // The closed capability vocabulary. A cell declares what its broker stack can
 // actually do; tests skip what is not declared.
 const (
-	CapTopics         = "topics"
-	CapACLs           = "acls"
-	CapQuotas         = "quotas"
-	CapSCRAM          = "scram"
-	CapSchemaRegistry = "schemaregistry"
-	CapMDS            = "mds"
-	CapClusterLinking = "cluster-linking"
+	CapTopics           = "topics"
+	CapACLs             = "acls"
+	CapQuotas           = "quotas"
+	CapSCRAM            = "scram"
+	CapSchemaRegistry   = "schemaregistry"
+	CapMDS              = "mds"
+	CapClusterLinking   = "cluster-linking"
+	CapReplicaPlacement = "replica-placement"
 )
 
 // EnvCell names the environment variable that selects a cell by id. Unset (or

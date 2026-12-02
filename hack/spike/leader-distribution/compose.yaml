@@ -1,0 +1,144 @@
+# Leader distribution spike cluster (throwaway, DEV ONLY, PLAINTEXT, no auth).
+#
+# A 2.5 DC shape on one Docker network, KRaft, Confluent Server:
+#   controller        - node 9, controller only (the ".5" site)
+#   dc1-1 dc1-2 dc1-3 - brokers 1-3, broker.rack=dc1, host ports 19091-19093
+#   dc2-1 dc2-2 dc2-3 - brokers 4-6, broker.rack=dc2, host ports 19094-19096
+#
+# Every node, the controller included, sets the default placement constraint
+# (confluent.log.placement.constraints): 2 replicas in dc1, then 2 in dc2.
+# default.replication.factor is deliberately left at the broker default (1): a
+# topic created without a replication factor that ends up with 4 replicas, 2 per
+# rack, proves the constraint was applied.
+#
+# Self-Balancing Clusters is on with the ANY_UNEVEN_LOAD trigger. Telemetry
+# settings are left at their defaults on purpose: SBC needs the local telemetry
+# reporter, which the other scenario clusters in this repo switch off.
+#
+# Needs about 6 GB of memory for Docker (7 JVMs).
+
+x-kraft-env: &kraft-env
+  CLUSTER_ID: "bXJjLXNwaWtlLWNsdXN0cg"
+  KAFKA_CONTROLLER_QUORUM_VOTERS: "9@controller:9093"
+  KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+  KAFKA_INTER_BROKER_LISTENER_NAME: "INTERNAL"
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,HOST:PLAINTEXT"
+  # On the controller too: in KRaft the controller creates topics, so a
+  # constraint set only on the brokers is not applied (first spike run).
+  KAFKA_CONFLUENT_LOG_PLACEMENT_CONSTRAINTS: '{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":2,"constraints":{"rack":"dc2"}}]}'
+  KAFKA_CONFLUENT_BALANCER_ENABLE: "true"
+  KAFKA_CONFLUENT_BALANCER_HEAL_UNEVEN_LOAD_TRIGGER: "ANY_UNEVEN_LOAD"
+  KAFKA_CONFLUENT_BALANCER_TOPIC_REPLICATION_FACTOR: "3"
+  # Shorten "broker is gone, move its replicas" from the 1 h default so the
+  # broker-failure experiment fits in a session. Key name to be confirmed in
+  # task 2 of the plan.
+  KAFKA_CONFLUENT_BALANCER_HEAL_BROKER_FAILURE_THRESHOLD_MS: "120000"
+  KAFKA_CONFLUENT_SUPPORT_METRICS_ENABLE: "false"
+  KAFKA_HEAP_OPTS: "-Xms512m -Xmx768m"
+
+x-broker-env: &broker-env
+  <<: *kraft-env
+  KAFKA_PROCESS_ROLES: "broker"
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "3"
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "3"
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "2"
+  KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+  KAFKA_CONFLUENT_LICENSE_TOPIC_REPLICATION_FACTOR: "3"
+  KAFKA_CONFLUENT_METADATA_TOPIC_REPLICATION_FACTOR: "3"
+  KAFKA_CONFLUENT_CLUSTER_LINK_METADATA_TOPIC_REPLICATION_FACTOR: "3"
+  KAFKA_CONFLUENT_DURABILITY_TOPIC_REPLICATION_FACTOR: "3"
+  KAFKA_CONFLUENT_TIER_METADATA_REPLICATION_FACTOR: "3"
+
+x-broker: &broker
+  image: ${MONEDULA_KAFKA_IMAGE:-confluentinc/cp-server:8.3.1}
+  depends_on:
+    controller:
+      condition: service_started
+  healthcheck:
+    test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+    interval: 5s
+    timeout: 10s
+    retries: 60
+
+services:
+  controller:
+    image: ${MONEDULA_KAFKA_IMAGE:-confluentinc/cp-server:8.3.1}
+    container_name: mrc-spike-controller
+    hostname: controller
+    environment:
+      <<: *kraft-env
+      KAFKA_PROCESS_ROLES: "controller"
+      KAFKA_NODE_ID: "9"
+      KAFKA_LISTENERS: "CONTROLLER://:9093"
+
+  dc1-1:
+    <<: *broker
+    container_name: mrc-spike-dc1-1
+    hostname: dc1-1
+    ports: ["19091:19091"]
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "1"
+      KAFKA_BROKER_RACK: "dc1"
+      KAFKA_LISTENERS: "INTERNAL://:9092,HOST://:19091"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://dc1-1:9092,HOST://localhost:19091"
+
+  dc1-2:
+    <<: *broker
+    container_name: mrc-spike-dc1-2
+    hostname: dc1-2
+    ports: ["19092:19092"]
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "2"
+      KAFKA_BROKER_RACK: "dc1"
+      KAFKA_LISTENERS: "INTERNAL://:9092,HOST://:19092"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://dc1-2:9092,HOST://localhost:19092"
+
+  dc1-3:
+    <<: *broker
+    container_name: mrc-spike-dc1-3
+    hostname: dc1-3
+    ports: ["19093:19093"]
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "3"
+      KAFKA_BROKER_RACK: "dc1"
+      KAFKA_LISTENERS: "INTERNAL://:9092,HOST://:19093"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://dc1-3:9092,HOST://localhost:19093"
+
+  dc2-1:
+    <<: *broker
+    container_name: mrc-spike-dc2-1
+    hostname: dc2-1
+    ports: ["19094:19094"]
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "4"
+      KAFKA_BROKER_RACK: "dc2"
+      KAFKA_LISTENERS: "INTERNAL://:9092,HOST://:19094"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://dc2-1:9092,HOST://localhost:19094"
+
+  dc2-2:
+    <<: *broker
+    container_name: mrc-spike-dc2-2
+    hostname: dc2-2
+    ports: ["19095:19095"]
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "5"
+      KAFKA_BROKER_RACK: "dc2"
+      KAFKA_LISTENERS: "INTERNAL://:9092,HOST://:19095"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://dc2-2:9092,HOST://localhost:19095"
+
+  dc2-3:
+    <<: *broker
+    container_name: mrc-spike-dc2-3
+    hostname: dc2-3
+    ports: ["19096:19096"]
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "6"
+      KAFKA_BROKER_RACK: "dc2"
+      KAFKA_LISTENERS: "INTERNAL://:9092,HOST://:19096"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://dc2-3:9092,HOST://localhost:19096"

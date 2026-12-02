@@ -92,7 +92,8 @@ func newE2ECheckCmd() *cobra.Command {
 				absentMirrors = exp.LiveState.Absent.Mirrors
 			}
 			needsMirrors := len(exp.LiveState.Mirrors) > 0 || len(absentMirrors) > 0
-			if needsKafka || needsSubjects || needsMirrors {
+			needsLeaders := len(exp.LiveState.LeaderDistribution) > 0
+			if needsKafka || needsSubjects || needsMirrors || needsLeaders {
 				if clusterConfig == "" {
 					if mode == "k8s" {
 						// In k8s mode liveState needs a host-reachable broker; without
@@ -137,6 +138,19 @@ func newE2ECheckCmd() *cobra.Command {
 						} else {
 							mr := e2e.CheckMirrors(ctx, rc, exp.LiveState.Mirrors, absentMirrors)
 							rep.Results = append(rep.Results, mr.Results...)
+						}
+					}
+					if needsLeaders {
+						admin, cleanup, berr := buildAdminClientForE2E(clusterConfig)
+						if berr != nil {
+							return &ExitError{Code: 2, Msg: berr.Error()}
+						}
+						defer cleanup()
+						if lp, ok := admin.(e2e.LeaderProber); ok {
+							lr := e2e.CheckLeaderDistribution(ctx, lp, exp.LiveState.LeaderDistribution)
+							rep.Results = append(rep.Results, lr.Results...)
+						} else {
+							rep.Add(e2e.CheckResult{Name: "leader distribution", Detail: "the Kafka client cannot read partition layouts"})
 						}
 					}
 				}

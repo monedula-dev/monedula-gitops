@@ -132,3 +132,24 @@ func TestKafkaTopicStatusDeepCopyIndependent(t *testing.T) {
 	require.Equal(t, "v", orig.Status.ObservedTopic.Config["k"])
 	require.Equal(t, "partitions", orig.Status.Drift.Fields[0])
 }
+
+func TestClusterDefaultsHasReplicaPlacement(t *testing.T) {
+	var nilDefaults *ClusterDefaults
+	if nilDefaults.HasReplicaPlacement() {
+		t.Fatal("nil ClusterDefaults must not report replica placement")
+	}
+	if (&ClusterDefaults{}).HasReplicaPlacement() {
+		t.Fatal("ClusterDefaults without replicaPlacement must not report replica placement")
+	}
+	declared := &ClusterDefaults{ReplicaPlacement: &ReplicaPlacement{Constraints: ReplicaPlacementBrokerDefault}}
+	if !declared.HasReplicaPlacement() {
+		t.Fatal("ClusterDefaults with replicaPlacement must report replica placement")
+	}
+	// Presence of the block is what counts, even with an invalid value:
+	// validation reports the bad value, and no replication factor may be
+	// injected in the meantime.
+	invalid := &ClusterDefaults{ReplicaPlacement: &ReplicaPlacement{Constraints: "bogus"}}
+	if !invalid.HasReplicaPlacement() {
+		t.Fatal("presence of replicaPlacement must count regardless of its value")
+	}
+}

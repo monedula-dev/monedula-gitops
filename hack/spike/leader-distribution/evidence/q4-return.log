@@ -1,0 +1,9 @@
+### started broker 6 at 08:18:01
+08:18:01 preferred leaders by rack: dc1=4 dc2=8 actual leaders by rack:    dc1=4 dc2=8 | on6=0 | 5-replica partitions=0 | pending(q4)=0 pending(all)=0
+max pending seen: 0
+08:25:54 preferred leaders by rack: dc1=4 dc2=8 actual leaders by rack:    dc1=4 dc2=8 | on6=0 | 5-replica partitions=0 | pending(q4)=0 pending(all)=0
+08:35:26 preferred leaders by rack: dc1=4 dc2=8 actual leaders by rack:    dc1=4 dc2=8 | on6=1 | 5-replica partitions=1 | pending(q4)=0 pending(all)=0
+08:38:23 preferred leaders by rack: dc1=4 dc2=8 actual leaders by rack:    dc1=4 dc2=8 | on6=2 | 5-replica partitions=2 | pending(q4)=0 pending(all)=0
+08:39:13 preferred leaders by rack: dc1=4 dc2=8 actual leaders by rack:    dc1=4 dc2=8 | on6=2 | 5-replica partitions=1 | pending(q4)=0 pending(all)=0
+08:42:24 preferred leaders by rack: dc1=4 dc2=8 actual leaders by rack:    dc1=4 dc2=8 | on6=2 | 5-replica partitions=0 | pending(q4)=0 pending(all)=0
+max pending seen (second window): 0, ended 08:42:28

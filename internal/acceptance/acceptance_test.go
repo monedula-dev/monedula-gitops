@@ -112,7 +112,8 @@ func TestAcceptanceConfigSamplesValid(t *testing.T) {
 		"-f", "./config/samples/gitops_v1alpha1_kafkaquota.yaml",
 		"-f", "./config/samples/gitops_v1alpha1_kafkarolebinding.yaml",
 		"--cluster-config-file", "./config/samples/gitops_v1alpha1_kafkacluster.yaml",
-		"--cluster-config-file", "./config/samples/gitops_v1alpha1_kafkacluster_secure.yaml")
+		"--cluster-config-file", "./config/samples/gitops_v1alpha1_kafkacluster_secure.yaml",
+		"--cluster-config-file", "./config/samples/gitops_v1alpha1_kafkacluster_placement.yaml")
 	require.Equal(t, 0, code, "config/samples must validate cleanly:\n%s", out)
 	require.Contains(t, out, "6 resource(s) valid")
 }

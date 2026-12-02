@@ -2327,3 +2327,182 @@ func TestValidate_UserNilClustersSkipsClusterCheck(t *testing.T) {
 	errs := Validate(Input{Users: []*v1alpha1.KafkaUser{u}})
 	require.Empty(t, errs)
 }
+
+func placementCluster() *v1alpha1.KafkaCluster {
+	cl := cfgCluster()
+	cl.Spec.Defaults = &v1alpha1.ClusterDefaults{
+		ReplicaPlacement: &v1alpha1.ReplicaPlacement{Constraints: v1alpha1.ReplicaPlacementBrokerDefault},
+	}
+	return cl
+}
+
+func TestTopicReplicationFactorRejectedUnderClusterReplicaPlacement(t *testing.T) {
+	rf := 3
+	tp := topic("orders", "prod", "payments.orders", 6)
+	tp.Spec.ReplicationFactor = &rf
+	errs := Validate(Input{
+		Topics:   []*v1alpha1.KafkaTopic{tp},
+		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": placementCluster()},
+	})
+	require.True(t, errorsContain(errs, "spec.replicationFactor must be omitted"),
+		"expected replicationFactor rejection, got %v", errs)
+}
+
+func TestTopicWithoutReplicationFactorValidUnderClusterReplicaPlacement(t *testing.T) {
+	tp := topic("orders", "prod", "payments.orders", 6)
+	errs := Validate(Input{
+		Topics:   []*v1alpha1.KafkaTopic{tp},
+		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": placementCluster()},
+	})
+	require.Empty(t, errs)
+}
+
+func TestTopicReplicationFactorNotCheckedWithoutClusters(t *testing.T) {
+	// validate-mode without a cluster config: cluster-dependent checks are skipped.
+	rf := 3
+	tp := topic("orders", "prod", "payments.orders", 6)
+	tp.Spec.ReplicationFactor = &rf
+	errs := Validate(Input{Topics: []*v1alpha1.KafkaTopic{tp}})
+	require.Empty(t, errs)
+}
+
+func TestClusterReplicaPlacementExcludesDefaultReplicationFactor(t *testing.T) {
+	rf := 3
+	cl := placementCluster()
+	cl.Spec.Defaults.ReplicationFactor = &rf
+	errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cl}})
+	require.True(t, errorsContain(errs, "defaults.replicationFactor and defaults.replicaPlacement are mutually exclusive"),
+		"expected cluster mutual-exclusion error, got %v", errs)
+}
+
+func TestClusterReplicaPlacementRejectsUnknownConstraints(t *testing.T) {
+	for _, v := range []string{"", "Topic", "brokerdefault"} {
+		cl := placementCluster()
+		cl.Spec.Defaults.ReplicaPlacement.Constraints = v
+		errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cl}})
+		require.True(t, errorsContain(errs, "invalid defaults.replicaPlacement.constraints"),
+			"constraints %q: expected invalid-value error, got %v", v, errs)
+	}
+}
+
+func TestClusterReplicaPlacementValid(t *testing.T) {
+	errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": placementCluster()}})
+	require.Empty(t, errs)
+}
+
+func leaderCluster(racks ...string) *v1alpha1.KafkaCluster {
+	cl := placementCluster()
+	cl.Spec.Defaults.ReplicaPlacement.LeaderDistribution = &v1alpha1.LeaderDistribution{Racks: racks}
+	return cl
+}
+
+func TestLeaderDistributionRacksValid(t *testing.T) {
+	errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": leaderCluster("dc1", "dc2")}})
+	require.Empty(t, errs)
+}
+
+func TestLeaderDistributionRacksRejected(t *testing.T) {
+	tests := []struct {
+		name  string
+		racks []string
+		want  string
+	}{
+		{"one rack", []string{"dc1"}, "needs at least two distinct racks"},
+		{"none", nil, "needs at least two distinct racks"},
+		{"duplicate", []string{"dc1", "dc1"}, `lists "dc1" more than once`},
+		{"empty entry", []string{"dc1", ""}, "must not contain an empty rack"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": leaderCluster(tc.racks...)}})
+			require.True(t, errorsContain(errs, tc.want), "want %q, got %v", tc.want, errs)
+		})
+	}
+}
+
+func TestTopicLeaderDistributionEnabledNeedsClusterPolicy(t *testing.T) {
+	yes := true
+	tp := topic("orders", "prod", "payments.orders", 6)
+	tp.Spec.LeaderDistribution = &v1alpha1.TopicLeaderDistribution{Enabled: &yes}
+
+	errs := Validate(Input{
+		Topics:   []*v1alpha1.KafkaTopic{tp},
+		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": placementCluster()},
+	})
+	require.True(t, errorsContain(errs, "spec.leaderDistribution.enabled is true"), "got %v", errs)
+
+	errs = Validate(Input{
+		Topics:   []*v1alpha1.KafkaTopic{tp},
+		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cfgCluster()},
+	})
+	require.True(t, errorsContain(errs, "spec.leaderDistribution.enabled is true"), "no defaults at all: got %v", errs)
+
+	errs = Validate(Input{
+		Topics:   []*v1alpha1.KafkaTopic{tp},
+		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": leaderCluster("dc1", "dc2")},
+	})
+	require.Empty(t, errs)
+}
+
+func TestTopicOptInWithEmptyRackBlockReportsOnlyTheRackError(t *testing.T) {
+	yes := true
+	tp := topic("orders", "prod", "payments.orders", 6)
+	tp.Spec.LeaderDistribution = &v1alpha1.TopicLeaderDistribution{Enabled: &yes}
+	errs := Validate(Input{
+		Topics:   []*v1alpha1.KafkaTopic{tp},
+		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": leaderCluster()},
+	})
+	require.True(t, errorsContain(errs, "needs at least two distinct racks"), "got %v", errs)
+	require.False(t, errorsContain(errs, "spec.leaderDistribution.enabled is true"), "misleading topic error: %v", errs)
+}
+
+func TestLeaderDistributionDuplicateRacksOnlyReportDuplicate(t *testing.T) {
+	errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": leaderCluster("dc1", "dc2", "dc1")}})
+	require.True(t, errorsContain(errs, `lists "dc1" more than once`), "got %v", errs)
+	require.False(t, errorsContain(errs, "needs at least two distinct racks"), "got %v", errs)
+}
+
+func TestTopicLeaderDistributionOptOutAlwaysValid(t *testing.T) {
+	no := false
+	tp := topic("orders", "prod", "payments.orders", 6)
+	tp.Spec.LeaderDistribution = &v1alpha1.TopicLeaderDistribution{Enabled: &no}
+	errs := Validate(Input{
+		Topics:   []*v1alpha1.KafkaTopic{tp},
+		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cfgCluster()},
+	})
+	require.Empty(t, errs)
+}
+
+func TestMirrorTopicReplicationFactorRejectedUnderClusterReplicaPlacement(t *testing.T) {
+	rf := 3
+	m := mkMirror("orders-mirror", "prod", "orders", "")
+	m.Spec.ReplicationFactor = &rf
+	cl := placementCluster()
+	cl.Spec.REST = &v1alpha1.KafkaRESTConfig{}
+	errs := Validate(Input{
+		MirrorTopics: []*v1alpha1.KafkaMirrorTopic{m},
+		Clusters:     map[string]*v1alpha1.KafkaCluster{"prod": cl},
+	})
+	require.True(t, errorsContain(errs, "KafkaMirrorTopic"), "expected a KafkaMirrorTopic error, got %v", errs)
+	require.True(t, errorsContain(errs, "spec.replicationFactor must be omitted"),
+		"expected replicationFactor rejection, got %v", errs)
+}
+
+func TestMirrorTopicWithoutReplicationFactorValidUnderClusterReplicaPlacement(t *testing.T) {
+	m := mkMirror("orders-mirror", "prod", "orders", "")
+	cl := placementCluster()
+	cl.Spec.REST = &v1alpha1.KafkaRESTConfig{}
+	errs := Validate(Input{
+		MirrorTopics: []*v1alpha1.KafkaMirrorTopic{m},
+		Clusters:     map[string]*v1alpha1.KafkaCluster{"prod": cl},
+	})
+	require.False(t, errorsContain(errs, "spec.replicationFactor must be omitted"),
+		"unexpected replica-placement error: %v", errs)
+}
+
+func TestMirrorReplicaPlacementErrorNilCluster(t *testing.T) {
+	rf := 3
+	m := mkMirror("orders-mirror", "prod", "orders", "")
+	m.Spec.ReplicationFactor = &rf
+	require.NoError(t, MirrorReplicaPlacementError(m, nil))
+}

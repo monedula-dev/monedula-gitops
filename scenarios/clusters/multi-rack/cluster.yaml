@@ -1,0 +1,17 @@
+# KafkaCluster CR for CLI mode (docker compose): the multi-rack profile. The
+# brokers and the controller set a default placement constraint, so the
+# cluster declares it and names the racks that share leadership.
+#
+# Security model (DEV ONLY): PLAINTEXT, no authentication. No environment
+# variables required.
+apiVersion: gitops.monedula.dev/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: racked
+spec:
+  bootstrapServers: localhost:39091
+  defaults:
+    replicaPlacement:
+      constraints: BrokerDefault
+      leaderDistribution:
+        racks: [dc1, dc2]

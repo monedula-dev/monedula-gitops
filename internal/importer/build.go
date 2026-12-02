@@ -167,6 +167,11 @@ type BuildOptions struct {
 	// IncludeConnectingUser forces the connecting principal's credential to be
 	// captured anyway (CLI flag --include-connecting-user).
 	IncludeConnectingUser bool
+	// ClusterReplicaPlacement is true when the target KafkaCluster declares
+	// defaults.replicaPlacement. Replication factor is then omitted from every
+	// imported KafkaTopic and KafkaMirrorTopic, because validation rejects it
+	// on such a cluster.
+	ClusterReplicaPlacement bool
 }
 
 // Build converts a snapshot into manifests stamped with clusterName as
@@ -242,9 +247,10 @@ func Build(snap Snapshot, clusterName string, accessBackends []string, mdsCfg *v
 		// Omit the replication factor when the topic carries a replica-placement
 		// constraint: validation treats the two as mutually exclusive (the
 		// constraint determines replication), so emitting both would generate a
-		// manifest the tool itself rejects.
+		// manifest the tool itself rejects. The same applies when the cluster
+		// declares defaults.replicaPlacement (broker-level constraint).
 		_, hasPlacement := ts.Config[placementConstraintsKey]
-		if ts.ReplicationFactor > 0 && !hasPlacement {
+		if ts.ReplicationFactor > 0 && !hasPlacement && !opt.ClusterReplicaPlacement {
 			rf := ts.ReplicationFactor
 			tp.Spec.ReplicationFactor = &rf
 		}
@@ -256,7 +262,7 @@ func Build(snap Snapshot, clusterName string, accessBackends []string, mdsCfg *v
 	}
 
 	// --- 1b. Mirror topics (share the topics' metadata.name owner map) ---
-	mirrors := buildMirrors(snap, clusterName, topicNameOwner, &mirrorWarnings)
+	mirrors := buildMirrors(snap, clusterName, topicNameOwner, opt.ClusterReplicaPlacement, &mirrorWarnings)
 	warnings = append(warnings, mirrorWarnings...)
 
 	// --- 2. Schemas: set spec.schema and record verbatim schema files ---
@@ -394,12 +400,14 @@ func filterMirrorACLs(snap Snapshot, warnings *[]string) []kafka.ACLState {
 
 // buildMirrors converts snap.Mirrors to KafkaMirrorTopic manifests. TopicName
 // is always explicit (the live destination name), ReplicationFactor is the
-// observed one, and Config/DeletionPolicy are never set: config provenance on
-// a mirror cannot be proven, so explicitly set configs are only reported.
+// observed one (omitted when clusterReplicaPlacement is true, because
+// validation rejects it on such a cluster), and Config/DeletionPolicy are
+// never set: config provenance on a mirror cannot be proven, so explicitly
+// set configs are only reported.
 // Metadata names come from topicMetaName + disambiguateName with the topics'
 // owner map, so a mirror never shares a metadata.name with a topic. Deferred
 // (PENDING_STOPPED) mirrors and stale STOPPED entries are reported, not built.
-func buildMirrors(snap Snapshot, clusterName string, nameOwner map[string]bool, warnings *[]string) []*v1alpha1.KafkaMirrorTopic {
+func buildMirrors(snap Snapshot, clusterName string, nameOwner map[string]bool, clusterReplicaPlacement bool, warnings *[]string) []*v1alpha1.KafkaMirrorTopic {
 	var out []*v1alpha1.KafkaMirrorTopic
 	for _, ms := range snap.Mirrors {
 		base := topicMetaName(ms.Name)
@@ -421,7 +429,7 @@ func buildMirrors(snap Snapshot, clusterName string, nameOwner map[string]bool, 
 				TopicName:       ms.Name,
 			},
 		}
-		if ms.ReplicationFactor > 0 {
+		if ms.ReplicationFactor > 0 && !clusterReplicaPlacement {
 			rf := ms.ReplicationFactor
 			m.Spec.ReplicationFactor = &rf
 		}

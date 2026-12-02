@@ -9,7 +9,7 @@
 // The suite FAILS when Docker is absent (TestMain exits non-zero), so an
 // explicit `-tags e2e` run can't silently do nothing and still report `ok`;
 // set MONEDULA_E2E_SKIP_WITHOUT_DOCKER=1 to skip cleanly instead.
-// The six top-level tests run sequentially, gated on the matrix cell — the
+// The seven top-level tests run sequentially, gated on the matrix cell — the
 // profiles they exercise bind fixed host ports (:9092 among them) so the
 // tests must not overlap.
 package clie2e
@@ -630,6 +630,7 @@ func checkLiveState(t *testing.T, scenarioDir, clusterConfigFile string, exp *e2
 	hasLiveState := len(exp.LiveState.Topics) > 0 || len(exp.LiveState.ACLs) > 0 ||
 		len(exp.LiveState.Quotas) > 0 || len(exp.LiveState.Subjects) > 0 || len(exp.LiveState.Users) > 0 ||
 		len(exp.LiveState.Mirrors) > 0 ||
+		len(exp.LiveState.LeaderDistribution) > 0 ||
 		(exp.LiveState.Absent != nil && len(exp.LiveState.Absent.Mirrors) > 0)
 	if !hasLiveState {
 		return
@@ -963,6 +964,35 @@ func TestClusterLinkScenarios(t *testing.T) {
 
 	scenarios := []string{
 		filepath.Join(repoRoot, "scenarios", "26-mirror-topic"),
+	}
+	for _, sd := range scenarios {
+		sd := sd
+		name := filepath.Base(sd)
+		t.Run(name, func(t *testing.T) {
+			runCLIScenario(t, sd, stack)
+		})
+	}
+}
+
+// TestMultiRackScenarios brings up the multi-rack compose stack (Confluent
+// Server, two brokers per rack, a broker-level placement constraint) and runs
+// the leader distribution scenarios. It runs only under a cell that pins the
+// profile; there is one such cell per supported Confluent Server line, because
+// scenario 28 depends on an undocumented Confluent wire field.
+func TestMultiRackScenarios(t *testing.T) {
+	if cell.Profile != "multi-rack" {
+		t.Skipf("multi-rack runs only under a cell that pins it; active cell is %s", cell.ID)
+	}
+	stack := composeStack{
+		profileDir: filepath.Join(repoRoot, "scenarios", "clusters", "multi-rack"),
+		project:    "mon-e2e-rack",
+	}
+
+	composeUp(t, stack.profileDir, stack.project)
+
+	scenarios := []string{
+		filepath.Join(repoRoot, "scenarios", "27-leader-distribution"),
+		filepath.Join(repoRoot, "scenarios", "28-leader-distribution-observers"),
 	}
 	for _, sd := range scenarios {
 		sd := sd

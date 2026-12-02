@@ -364,3 +364,50 @@ func TestReconcileMirrorTenancyDenied(t *testing.T) {
 		t.Fatalf("no writes expected")
 	}
 }
+
+func TestReconcileMirrorReplicationFactorRejectedUnderClusterReplicaPlacement(t *testing.T) {
+	k, r := mirrorFixture("")
+	m := mkMirror("")
+	rf := 3
+	m.Spec.ReplicationFactor = &rf
+
+	st, err := reconcileMirror(t, m, placementCluster(), k, r, mirrorTestNow)
+	if err != nil {
+		t.Fatalf("validation failure is terminal, want nil error, got %v", err)
+	}
+	if st.Phase != v1alpha1.PhaseError {
+		t.Fatalf("phase = %q, want Error", st.Phase)
+	}
+	vf := mustCond(t, st.Conditions, v1alpha1.CondValidationFailed)
+	if vf.Status != metav1.ConditionTrue || vf.Reason != reasonValidationFailed {
+		t.Fatalf("ValidationFailed = %s/%s", vf.Status, vf.Reason)
+	}
+	if !strings.Contains(vf.Message, "spec.replicationFactor must be omitted") {
+		t.Fatalf("ValidationFailed message = %q", vf.Message)
+	}
+	if c := mustCond(t, st.Conditions, v1alpha1.CondReady); c.Status != metav1.ConditionFalse {
+		t.Fatalf("Ready = %s", c.Status)
+	}
+	if len(r.Created()) != 0 {
+		t.Fatalf("no create expected, got %+v", r.Created())
+	}
+}
+
+func TestReconcileMirrorWithoutReplicationFactorCreatesUnderClusterReplicaPlacement(t *testing.T) {
+	k, r := mirrorFixture("")
+	m := mkMirror("")
+
+	st, err := reconcileMirror(t, m, placementCluster(), k, r, mirrorTestNow)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if st.Phase != v1alpha1.PhaseReady {
+		t.Fatalf("phase = %q, want Ready", st.Phase)
+	}
+	if len(r.Created()) != 1 {
+		t.Fatalf("want 1 created mirror, got %d", len(r.Created()))
+	}
+	if rf := r.Created()[0].ReplicationFactor; rf != 0 {
+		t.Fatalf("mirror must be created without a replication factor, got %d", rf)
+	}
+}

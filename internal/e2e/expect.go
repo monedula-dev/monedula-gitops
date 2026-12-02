@@ -78,7 +78,10 @@ type LiveState struct {
 	Subjects []SubjectExpect `json:"subjects,omitempty"`
 	Users    []UserExpect    `json:"users,omitempty"`
 	Mirrors  []MirrorExpect  `json:"mirrors,omitempty"`
-	Absent   *AbsentState    `json:"absent,omitempty"`
+	// LeaderDistribution asserts leader spread over racks and the observers
+	// the broker reports (multi-rack profile).
+	LeaderDistribution []LeaderDistributionExpect `json:"leaderDistribution,omitempty"`
+	Absent             *AbsentState               `json:"absent,omitempty"`
 }
 
 // AbsentState lists live resources that must NOT exist on the broker. Used by

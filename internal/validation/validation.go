@@ -619,8 +619,23 @@ func Validate(in Input) []error {
 			cl, ok := in.Clusters[tp.Spec.ClusterRef.Name]
 			if !ok {
 				errs = append(errs, errf("KafkaTopic %s references cluster %q, but no KafkaCluster config with that name was provided", name, tp.Spec.ClusterRef.Name))
-			} else if tp.Spec.Schema != nil && (cl.Spec.SchemaRegistry == nil || cl.Spec.SchemaRegistry.Endpoint == "") {
-				errs = append(errs, errf("KafkaTopic %s: spec.schema requires KafkaCluster %q to configure schemaRegistry", name, tp.Spec.ClusterRef.Name))
+			} else {
+				if tp.Spec.Schema != nil && (cl.Spec.SchemaRegistry == nil || cl.Spec.SchemaRegistry.Endpoint == "") {
+					errs = append(errs, errf("KafkaTopic %s: spec.schema requires KafkaCluster %q to configure schemaRegistry", name, tp.Spec.ClusterRef.Name))
+				}
+				// A cluster that declares defaults.replicaPlacement has a
+				// broker-level placement constraint, which an explicit
+				// replication factor would bypass. The topic manifest cannot
+				// show that constraint, so the cluster declaration is the guard.
+				if tp.Spec.ReplicationFactor != nil && cl.Spec.Defaults.HasReplicaPlacement() {
+					errs = append(errs, errf("KafkaTopic %s: spec.replicationFactor must be omitted: KafkaCluster %q declares defaults.replicaPlacement, so the placement constraint determines replication", name, tp.Spec.ClusterRef.Name))
+				}
+				// An explicit opt-in on a cluster with no policy would
+				// silently do nothing, so it is rejected.
+				if ld := tp.Spec.LeaderDistribution; ld != nil && ld.Enabled != nil && *ld.Enabled &&
+					!cl.Spec.Defaults.HasLeaderDistribution() {
+					errs = append(errs, errf("KafkaTopic %s: spec.leaderDistribution.enabled is true, but KafkaCluster %q declares no defaults.replicaPlacement.leaderDistribution", name, tp.Spec.ClusterRef.Name))
+				}
 			}
 		}
 	}
@@ -641,8 +656,13 @@ func Validate(in Input) []error {
 			cl, ok := in.Clusters[m.Spec.ClusterRef.Name]
 			if !ok {
 				errs = append(errs, errf("KafkaMirrorTopic %s references cluster %q, but no KafkaCluster config with that name was provided", name, m.Spec.ClusterRef.Name))
-			} else if cl.Spec.REST == nil {
-				errs = append(errs, errf("KafkaMirrorTopic %s: cluster %q has no spec.rest; mirror topics need Kafka REST v3", name, m.Spec.ClusterRef.Name))
+			} else {
+				if cl.Spec.REST == nil {
+					errs = append(errs, errf("KafkaMirrorTopic %s: cluster %q has no spec.rest; mirror topics need Kafka REST v3", name, m.Spec.ClusterRef.Name))
+				}
+				if err := MirrorReplicaPlacementError(m, cl); err != nil {
+					errs = append(errs, err)
+				}
 			}
 		}
 	}
@@ -811,6 +831,33 @@ func Validate(in Input) []error {
 		if cl.Spec.Defaults != nil {
 			if p := cl.Spec.Defaults.TopicDeletionPolicy; p != "" && p != "Orphan" && p != "Delete" {
 				errs = append(errs, errf("KafkaCluster %s: invalid defaults.topicDeletionPolicy %q (must be Orphan or Delete)", k, p))
+			}
+			// defaults.replicaPlacement: the only constraints source is
+			// BrokerDefault, and a placement constraint excludes a default
+			// replication factor.
+			if rp := cl.Spec.Defaults.ReplicaPlacement; rp != nil {
+				if rp.Constraints != v1alpha1.ReplicaPlacementBrokerDefault {
+					errs = append(errs, errf("KafkaCluster %s: invalid defaults.replicaPlacement.constraints %q (must be %s)", k, rp.Constraints, v1alpha1.ReplicaPlacementBrokerDefault))
+				}
+				if cl.Spec.Defaults.ReplicationFactor != nil {
+					errs = append(errs, errf("KafkaCluster %s: defaults.replicationFactor and defaults.replicaPlacement are mutually exclusive", k))
+				}
+				if ld := rp.LeaderDistribution; ld != nil {
+					distinct := map[string]bool{}
+					for _, r := range ld.Racks {
+						if r == "" {
+							errs = append(errs, errf("KafkaCluster %s: defaults.replicaPlacement.leaderDistribution.racks must not contain an empty rack", k))
+							continue
+						}
+						if distinct[r] {
+							errs = append(errs, errf("KafkaCluster %s: defaults.replicaPlacement.leaderDistribution.racks lists %q more than once", k, r))
+						}
+						distinct[r] = true
+					}
+					if len(distinct) < 2 {
+						errs = append(errs, errf("KafkaCluster %s: defaults.replicaPlacement.leaderDistribution.racks needs at least two distinct racks", k))
+					}
+				}
 			}
 		}
 		// Independent TLS rules: (a) clientCert and clientKey must be set together;
@@ -1001,6 +1048,19 @@ func validateTenancyConfig(clusterName string, t *v1alpha1.TenancyConfig) []erro
 	}
 
 	return errs
+}
+
+// MirrorReplicaPlacementError returns the error for a KafkaMirrorTopic that
+// sets spec.replicationFactor on a cluster declaring defaults.replicaPlacement,
+// or nil when the combination is fine (including a nil cluster). Such a
+// cluster has a broker-level placement constraint, which an explicit
+// replication factor on the mirror topic create would bypass. Shared by
+// Validate and the operator's mirror reconcile so both refuse identically.
+func MirrorReplicaPlacementError(m *v1alpha1.KafkaMirrorTopic, cl *v1alpha1.KafkaCluster) error {
+	if cl == nil || m.Spec.ReplicationFactor == nil || !cl.Spec.Defaults.HasReplicaPlacement() {
+		return nil
+	}
+	return errf("KafkaMirrorTopic %s: spec.replicationFactor must be omitted: KafkaCluster %q declares defaults.replicaPlacement, so the placement constraint determines replication", m.Name, m.Spec.ClusterRef.Name)
 }
 
 // ValidateMirrorTopicShape checks the per-resource shape rules of a

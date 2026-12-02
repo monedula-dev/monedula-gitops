@@ -6,7 +6,7 @@ metadata:
     {{- if .Values.crds.keep }}
     helm.sh/resource-policy: keep
     {{- end }}
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: kafkaclusters.gitops.monedula.dev
 spec:
   group: gitops.monedula.dev
@@ -598,6 +598,44 @@ spec:
                 type: string
               defaults:
                 properties:
+                  replicaPlacement:
+                    description: |-
+                      replicaPlacement declares that replica placement on this cluster is
+                      decided by a placement constraint rather than a replication factor.
+                      The tool only declares the constraint; it never applies it to the
+                      brokers. Mutually exclusive with replicationFactor. Topics on such a
+                      cluster must not set spec.replicationFactor.
+                    properties:
+                      constraints:
+                        description: |-
+                          constraints selects the source of the placement constraint.
+                          BrokerDefault: the brokers and controllers set
+                          confluent.log.placement.constraints.
+                        enum:
+                        - BrokerDefault
+                        type: string
+                      leaderDistribution:
+                        description: |-
+                          leaderDistribution, when set, keeps the preferred leaders of each topic
+                          spread evenly across the listed racks. The tool only reorders replicas
+                          within a partition; it never moves data.
+                        properties:
+                          racks:
+                            description: |-
+                              racks are the broker.rack values that share leadership. At least two,
+                              all distinct.
+                            items:
+                              minLength: 1
+                              type: string
+                            minItems: 2
+                            type: array
+                            x-kubernetes-list-type: set
+                        required:
+                        - racks
+                        type: object
+                    required:
+                    - constraints
+                    type: object
                   replicationFactor:
                     type: integer
                   topicDeletionPolicy:

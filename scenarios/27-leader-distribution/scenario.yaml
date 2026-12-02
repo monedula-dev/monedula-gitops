@@ -1,0 +1,5 @@
+title: Leader distribution across racks
+modes: [cli]
+cluster: multi-rack
+summary: On a cluster with a broker-level placement constraint, `apply` creates a topic without a replication factor, spreads its preferred leaders evenly over both racks, and does so again after a partition increase.
+requires: [replica-placement]
