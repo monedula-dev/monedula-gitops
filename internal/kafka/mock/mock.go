@@ -52,6 +52,8 @@ type Client struct {
 
 	// alterDenied makes CanAlterCluster report that Alter is not authorized.
 	alterDenied bool
+	// alterUnknown makes CanAlterCluster report that the broker did not say.
+	alterUnknown bool
 }
 
 // scramEntry is the mock's internal record for one (user, mechanism) SCRAM

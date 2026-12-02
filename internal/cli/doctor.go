@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
@@ -398,10 +399,14 @@ func doctorLeaderDistribution(ctx context.Context, racks []string, client kafka.
 	for _, r := range brokerRacks {
 		have[r]++
 	}
+	var missing []string
 	for _, r := range racks {
 		if have[r] == 0 {
-			return doctorFail, fmt.Sprintf("rack %q is declared in leaderDistribution.racks but no registered broker has it as broker.rack", r)
+			missing = append(missing, fmt.Sprintf("rack %q is declared in leaderDistribution.racks but no registered broker has it as broker.rack", r))
 		}
+	}
+	if len(missing) > 0 {
+		return doctorFail, strings.Join(missing, "; ")
 	}
 	authz, ok := client.(kafka.ClusterAuthorizer)
 	if !ok {
@@ -410,11 +415,11 @@ func doctorLeaderDistribution(ctx context.Context, racks []string, client kafka.
 	allowed, known, err := authz.CanAlterCluster(ctx)
 	switch {
 	case err != nil:
-		return doctorFail, err.Error()
+		return doctorWarn, fmt.Sprintf("%d rack(s) have brokers; the Alter permission on the cluster could not be verified: %v", len(racks), err)
 	case !known:
 		return doctorWarn, fmt.Sprintf("%d rack(s) have brokers; the broker did not report authorized operations, so Alter on the cluster is not verified", len(racks))
 	case !allowed:
-		return doctorFail, "the principal is not authorized for Alter on the cluster; replica reordering and leader election will be rejected"
+		return doctorFail, "the principal is not authorized for Alter on the cluster; replica reordering and leader election will be rejected. Grant the ACL Alter on the cluster resource (kafka-cluster), or with Confluent RBAC a role that includes Alter on the cluster"
 	}
 	return doctorPass, fmt.Sprintf("%d rack(s) have brokers; Alter on the cluster is authorized", len(racks))
 }

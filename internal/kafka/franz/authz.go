@@ -19,18 +19,29 @@ func alterFromAuthorizedOperations(bits int32) (allowed, known bool) {
 	return bits&(1<<aclOperationAlter) != 0, true
 }
 
-// CanAlterCluster asks the broker which cluster operations the connected
-// principal is authorized for (KIP-430) and reports Alter.
-func (c *Client) CanAlterCluster(ctx context.Context) (allowed, known bool, err error) {
+func buildDescribeClusterRequest() *kmsg.DescribeClusterRequest {
 	req := kmsg.NewPtrDescribeClusterRequest()
 	req.IncludeClusterAuthorizedOperations = true
-	resp, err := req.RequestWith(ctx, c.kgo)
-	if err != nil {
-		return false, false, fmt.Errorf("describing the cluster: %w", err)
-	}
+	return req
+}
+
+func alterFromDescribeClusterResponse(resp *kmsg.DescribeClusterResponse) (allowed, known bool, err error) {
 	if err := kerr.ErrorForCode(resp.ErrorCode); err != nil {
 		return false, false, fmt.Errorf("describing the cluster: %w", err)
 	}
 	allowed, known = alterFromAuthorizedOperations(resp.ClusterAuthorizedOperations)
 	return allowed, known, nil
+}
+
+// CanAlterCluster asks the broker which cluster operations the connected
+// principal is authorized for and reports Alter. It uses the DescribeCluster
+// API (KIP-700) with the authorized-operations bitfield of KIP-430. The
+// request and response handling are the pure functions above; the round trip
+// is covered by the integration test TestCanAlterCluster.
+func (c *Client) CanAlterCluster(ctx context.Context) (allowed, known bool, err error) {
+	resp, err := buildDescribeClusterRequest().RequestWith(ctx, c.kgo)
+	if err != nil {
+		return false, false, fmt.Errorf("describing the cluster: %w", err)
+	}
+	return alterFromDescribeClusterResponse(resp)
 }

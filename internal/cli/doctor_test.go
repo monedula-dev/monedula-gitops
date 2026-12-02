@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -343,27 +344,68 @@ func TestDoctorLeaderDistributionFailsOnAnUnknownRack(t *testing.T) {
 
 func TestDoctorLeaderCheck(t *testing.T) {
 	racks := []string{"dc1", "dc2"}
-	k := kafkamock.New(nil, nil)
-	k.SetBrokerRacks(map[int32]string{1: "dc1", 2: "dc2"})
+	ctx := context.Background()
+	withRacks := func(m map[int32]string) *kafkamock.Client {
+		k := kafkamock.New(nil, nil)
+		k.SetBrokerRacks(m)
+		return k
+	}
+	both := map[int32]string{1: "dc1", 2: "dc2"}
 
-	status, msg := doctorLeaderDistribution(context.Background(), racks, k)
-	require.Equal(t, doctorPass, status)
-	require.Contains(t, msg, "2 rack(s)")
-
-	k.SetClusterAlterAllowed(false)
-	status, msg = doctorLeaderDistribution(context.Background(), racks, k)
-	require.Equal(t, doctorFail, status)
-	require.Contains(t, msg, "Alter on the cluster")
-
-	k.SetClusterAlterAllowed(true)
-	k.SetBrokerRacks(map[int32]string{1: "dc1"})
-	status, msg = doctorLeaderDistribution(context.Background(), racks, k)
-	require.Equal(t, doctorFail, status)
-	require.Contains(t, msg, `rack "dc2"`)
-
-	status, _ = doctorLeaderDistribution(context.Background(), nil, k)
-	require.Equal(t, doctorSkip, status)
-
-	status, _ = doctorLeaderDistribution(context.Background(), racks, nil)
-	require.Equal(t, doctorFail, status)
+	t.Run("authorized passes", func(t *testing.T) {
+		status, msg := doctorLeaderDistribution(ctx, racks, withRacks(both))
+		require.Equal(t, doctorPass, status)
+		require.Contains(t, msg, "2 rack(s)")
+	})
+	t.Run("denied fails and names what to grant", func(t *testing.T) {
+		k := withRacks(both)
+		k.SetClusterAlterAllowed(false)
+		status, msg := doctorLeaderDistribution(ctx, racks, k)
+		require.Equal(t, doctorFail, status)
+		require.Contains(t, msg, "Alter on the cluster")
+		require.Contains(t, msg, "will be rejected")
+		require.Contains(t, msg, "kafka-cluster")
+		require.Contains(t, msg, "RBAC")
+	})
+	t.Run("unknown warns", func(t *testing.T) {
+		k := withRacks(both)
+		k.SetClusterAlterKnown(false)
+		status, msg := doctorLeaderDistribution(ctx, racks, k)
+		require.Equal(t, doctorWarn, status)
+		require.Contains(t, msg, "not verified")
+	})
+	t.Run("a failed probe warns and says why", func(t *testing.T) {
+		k := withRacks(both)
+		k.FailOn("CanAlterCluster", "", errors.New("UNSUPPORTED_VERSION"))
+		status, msg := doctorLeaderDistribution(ctx, racks, k)
+		require.Equal(t, doctorWarn, status)
+		require.Contains(t, msg, "could not be verified")
+		require.Contains(t, msg, "UNSUPPORTED_VERSION")
+	})
+	t.Run("a missing rack fails and names every missing rack", func(t *testing.T) {
+		status, msg := doctorLeaderDistribution(ctx, []string{"dc1", "dc2", "dc3"}, withRacks(map[int32]string{1: "dc1"}))
+		require.Equal(t, doctorFail, status)
+		require.Contains(t, msg, `"dc2"`)
+		require.Contains(t, msg, `"dc3"`)
+		require.NotContains(t, msg, `"dc1"`)
+	})
+	t.Run("a missing rack fails even when the probe would fail", func(t *testing.T) {
+		k := withRacks(map[int32]string{1: "dc1"})
+		k.FailOn("CanAlterCluster", "", errors.New("boom"))
+		status, _ := doctorLeaderDistribution(ctx, racks, k)
+		require.Equal(t, doctorFail, status)
+	})
+	t.Run("a racks read error fails", func(t *testing.T) {
+		k := withRacks(both)
+		k.FailOn("BrokerRacks", "", errors.New("REQUEST_TIMED_OUT"))
+		status, msg := doctorLeaderDistribution(ctx, racks, k)
+		require.Equal(t, doctorFail, status)
+		require.Contains(t, msg, "REQUEST_TIMED_OUT")
+	})
+	t.Run("not declared and no client", func(t *testing.T) {
+		status, _ := doctorLeaderDistribution(ctx, nil, withRacks(both))
+		require.Equal(t, doctorSkip, status)
+		status, _ = doctorLeaderDistribution(ctx, racks, nil)
+		require.Equal(t, doctorFail, status)
+	})
 }
