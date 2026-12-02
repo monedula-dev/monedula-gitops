@@ -329,7 +329,7 @@ type LeaderDistribution struct {
 	// it, so that a rebalance still in progress is left alone. Default 30m.
 	// The CLI does not use it.
 	// +kubebuilder:validation:Type=string
-	// +kubebuilder:validation:Format=duration
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	SettleTime *metav1.Duration `json:"settleTime,omitempty"`
 }
 
