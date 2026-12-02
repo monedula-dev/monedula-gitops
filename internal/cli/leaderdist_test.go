@@ -128,4 +128,19 @@ func TestApplyReportsSkipAndFailure(t *testing.T) {
 	assert.Contains(t, out.String(), "leader distribution: topic ghost: failed:")
 }
 
+func TestDescribeLeaderResultAfterAFailedReread(t *testing.T) {
+	// The reorder went through but the layout could not be read back: the
+	// counts on hand are the ones from before, so they are not printed.
+	before := leaderdist.Assessment{PreferredByRack: map[string]int{"dc1": 2, "dc2": 0}}
+	got := describeLeaderResult(leaderdist.Result{Outcome: leaderdist.OutcomeCorrected, Moved: []int32{0},
+		Before: before, After: before, RereadError: "REQUEST_TIMED_OUT"}, []string{"dc1", "dc2"})
+	assert.Equal(t, "corrected 1 partition(s); the new layout could not be read back: REQUEST_TIMED_OUT", got)
+
+	// Only an election ran: the preferred leaders are as they were.
+	balanced := leaderdist.Assessment{PreferredByRack: map[string]int{"dc1": 1, "dc2": 1}}
+	got = describeLeaderResult(leaderdist.Result{Outcome: leaderdist.OutcomeBalanced,
+		Before: balanced, After: balanced, RereadError: "REQUEST_TIMED_OUT"}, []string{"dc1", "dc2"})
+	assert.Equal(t, "balanced (dc1=1 dc2=1); the new layout could not be read back: REQUEST_TIMED_OUT", got)
+}
+
 func init() { leaderDistributionOptions = leaderdist.Options{Attempts: 1} }

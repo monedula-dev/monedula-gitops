@@ -30,6 +30,50 @@ func cluster(constraint string, layout ...kafka.PartitionLayout) *mock.Client {
 	return c
 }
 
+// watched wraps the mock to count the reads Correct makes and to change what
+// a read returns from its nth call on.
+type watched struct {
+	*mock.Client
+	reads map[string]int
+	// inFlightFrom makes HasReassignmentInFlight report true from that call on.
+	inFlightFrom int
+	// layoutFailsFrom makes TopicLayout fail from that call on.
+	layoutFailsFrom int
+}
+
+func watch(c *mock.Client) *watched { return &watched{Client: c, reads: map[string]int{}} }
+
+func (w *watched) BrokerRacks(ctx context.Context) (map[int32]string, error) {
+	w.reads["BrokerRacks"]++
+	return w.Client.BrokerRacks(ctx)
+}
+
+func (w *watched) LeaderCounts(ctx context.Context) (map[int32]int, error) {
+	w.reads["LeaderCounts"]++
+	return w.Client.LeaderCounts(ctx)
+}
+
+func (w *watched) DescribeTopicConfigs(ctx context.Context, topic string) ([]kafka.ConfigEntry, error) {
+	w.reads["DescribeTopicConfigs"]++
+	return w.Client.DescribeTopicConfigs(ctx, topic)
+}
+
+func (w *watched) TopicLayout(ctx context.Context, topic string) ([]kafka.PartitionLayout, error) {
+	w.reads["TopicLayout"]++
+	if w.layoutFailsFrom > 0 && w.reads["TopicLayout"] >= w.layoutFailsFrom {
+		return nil, errors.New("REQUEST_TIMED_OUT")
+	}
+	return w.Client.TopicLayout(ctx, topic)
+}
+
+func (w *watched) HasReassignmentInFlight(ctx context.Context, topic string) (bool, error) {
+	w.reads["HasReassignmentInFlight"]++
+	if w.inFlightFrom > 0 && w.reads["HasReassignmentInFlight"] >= w.inFlightFrom {
+		return true, nil
+	}
+	return w.Client.HasReassignmentInFlight(ctx, topic)
+}
+
 func TestCorrectReordersAndElects(t *testing.T) {
 	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 2, 3, 5, 6), part(2, 3, 1, 6, 4), part(3, 1, 2, 4, 5))
 	res, err := Correct(context.Background(), c, "orders", racks, fast())
@@ -81,6 +125,81 @@ func TestCorrectDefersWhileAReassignmentIsInFlight(t *testing.T) {
 	assert.Empty(t, c.Calls())
 }
 
+func TestCorrectChecksInFlightBeforeReadingTheLayout(t *testing.T) {
+	// A layout read while a reassignment runs cannot be trusted, whatever it
+	// looks like: here it looks balanced, and is still deferred.
+	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 4, 5, 1, 2))
+	c.SetReassignmentInFlight("orders", true)
+	w := watch(c)
+	res, err := Correct(context.Background(), w, "orders", racks, fast())
+	require.NoError(t, err)
+	assert.Equal(t, OutcomeDeferred, res.Outcome)
+	assert.NotEmpty(t, res.Detail)
+	assert.Zero(t, w.reads["TopicLayout"], "the in-flight check comes before the layout is read")
+	assert.Empty(t, c.Calls())
+}
+
+func TestCorrectDefersWhenAReassignmentStartsBeforeTheSubmit(t *testing.T) {
+	// Nothing in flight when the layout is read; something is by the time the
+	// reorder would be submitted. The layout is stale: submit nothing.
+	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+	w := watch(c)
+	w.inFlightFrom = 2
+	res, err := Correct(context.Background(), w, "orders", racks, fast())
+	require.NoError(t, err)
+	assert.Equal(t, OutcomeDeferred, res.Outcome)
+	assert.NotEmpty(t, res.Detail)
+	assert.Empty(t, res.Moved)
+	assert.Equal(t, 2, w.reads["HasReassignmentInFlight"])
+	assert.Empty(t, c.Calls(), "neither a reorder nor an election")
+}
+
+func TestCorrectBalancedTopicChecksInFlightOnce(t *testing.T) {
+	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 4, 5, 1, 2))
+	w := watch(c)
+	w.inFlightFrom = 2 // would defer if a second check were made with nothing to submit
+	res, err := Correct(context.Background(), w, "orders", racks, fast())
+	require.NoError(t, err)
+	assert.Equal(t, OutcomeBalanced, res.Outcome)
+	assert.Equal(t, 1, w.reads["HasReassignmentInFlight"])
+}
+
+func TestCorrectRereadFailureKeepsTheCorrection(t *testing.T) {
+	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+	w := watch(c)
+	w.layoutFailsFrom = 2
+	res, err := Correct(context.Background(), w, "orders", racks, fast())
+	require.NoError(t, err, "the reorder holds; an error would report it as a failed correction")
+	assert.Equal(t, OutcomeCorrected, res.Outcome)
+	assert.Equal(t, []int32{0}, res.Moved)
+	assert.Contains(t, res.RereadError, "REQUEST_TIMED_OUT")
+	assert.Empty(t, res.ElectionError)
+	assert.Equal(t, res.Before, res.After, "After is not known")
+	assert.Equal(t, []string{"ReassignPartitions orders", "ElectPreferredLeaders orders"}, c.Calls())
+}
+
+func TestCorrectRereadsOnlyTheLayout(t *testing.T) {
+	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+	w := watch(c)
+	res, err := Correct(context.Background(), w, "orders", racks, fast())
+	require.NoError(t, err)
+	assert.Empty(t, res.RereadError)
+	assert.Equal(t, map[string]int{"dc1": 1, "dc2": 1}, res.After.PreferredByRack)
+	assert.Equal(t, map[string]int{"BrokerRacks": 1, "LeaderCounts": 1, "DescribeTopicConfigs": 1,
+		"TopicLayout": 2, "HasReassignmentInFlight": 2}, w.reads)
+}
+
+func TestCorrectSkipsUnusableRacks(t *testing.T) {
+	for _, racks := range [][]string{nil, {"dc1"}, {"dc1", ""}} {
+		c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+		res, err := Correct(context.Background(), c, "orders", racks, fast())
+		require.NoError(t, err)
+		assert.Equal(t, OutcomeSkipped, res.Outcome)
+		assert.Equal(t, SkipInvalidRacks, res.Reason)
+		assert.Empty(t, c.Calls())
+	}
+}
+
 func TestCorrectKeepsObserversUntouched(t *testing.T) {
 	c := cluster(observerConstraint,
 		obsPart(0, []int32{3, 6}, 1, 2, 4, 5, 3, 6),
@@ -99,8 +218,11 @@ func TestCorrectKeepsObserversUntouched(t *testing.T) {
 func TestCorrectReportsARejectedReassignment(t *testing.T) {
 	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
 	c.FailOn("ReassignPartitions", "orders", errors.New("INVALID_REPLICA_ASSIGNMENT"))
-	_, err := Correct(context.Background(), c, "orders", racks, fast())
+	res, err := Correct(context.Background(), c, "orders", racks, fast())
 	require.ErrorContains(t, err, "INVALID_REPLICA_ASSIGNMENT")
+	assert.Equal(t, OutcomeFailed, res.Outcome, "a rejected reorder must not read as balanced or corrected")
+	assert.Empty(t, res.Moved)
+	assert.Equal(t, res.Before, res.After)
 	assert.Equal(t, []string{"ReassignPartitions orders"}, c.Calls(), "no election after a rejected reorder")
 }
 
@@ -123,7 +245,8 @@ func TestCorrectWaitsForNewPartitions(t *testing.T) {
 	opt := fast()
 	opt.Attempts = 2
 	opt.MinPartitions = 4
-	_, err := Correct(context.Background(), c, "orders", racks, opt)
+	res, err := Correct(context.Background(), c, "orders", racks, opt)
 	require.ErrorContains(t, err, "2 of 4 partition(s)")
+	assert.Equal(t, OutcomeFailed, res.Outcome)
 	assert.Empty(t, c.Calls())
 }

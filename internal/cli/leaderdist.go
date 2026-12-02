@@ -88,18 +88,29 @@ func describeLeaderResult(r leaderdist.Result, racks []string) string {
 	var s string
 	switch r.Outcome {
 	case leaderdist.OutcomeCorrected:
-		s = fmt.Sprintf("corrected %d partition(s) %s", len(r.Moved), spread)
+		s = fmt.Sprintf("corrected %d partition(s)", len(r.Moved))
+		if r.RereadError == "" {
+			// Without the re-read, After still holds the counts from before.
+			s += " " + spread
+		}
 	case leaderdist.OutcomeBalanced:
 		s = "balanced " + spread
 	case leaderdist.OutcomeSkipped:
 		s = fmt.Sprintf("skipped (%s: %s)", r.Reason, r.Detail)
 	case leaderdist.OutcomeDeferred:
 		s = fmt.Sprintf("deferred (%s)", r.Detail)
+	case leaderdist.OutcomeFailed:
+		// Correct returns an error with this outcome and the caller prints
+		// that instead; this keeps the switch complete.
+		s = "failed"
 	default:
 		s = r.Outcome
 	}
 	if r.ElectionError != "" {
 		s += "; preferred leader election failed, the broker will retry it: " + r.ElectionError
+	}
+	if r.RereadError != "" {
+		s += "; the new layout could not be read back: " + r.RereadError
 	}
 	return s
 }

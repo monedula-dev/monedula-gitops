@@ -21,6 +21,7 @@ const (
 	OutcomeCorrected = "Corrected"
 	OutcomeSkipped   = "Skipped"
 	OutcomeDeferred  = "Deferred"
+	OutcomeFailed    = "Failed"
 )
 
 // Result describes what Correct found and did.
@@ -30,14 +31,20 @@ type Result struct {
 	Reason string
 	// Detail explains a Skipped or Deferred outcome.
 	Detail string
+	// Before is zero when the outcome was decided before the layout was read.
 	Before Assessment
-	After  Assessment
+	// After is the assessment of the layout read back after a change. It
+	// equals Before when nothing was changed or RereadError is set.
+	After Assessment
 	// Moved lists the partitions whose replica order was changed.
 	Moved []int32
 	// ElectionError is set when the reorder succeeded but the election did
 	// not. The reorder holds; the broker's automatic leader rebalancing
 	// finishes the job once the replica is eligible.
 	ElectionError string
+	// RereadError is set when the topic was changed but its layout could not
+	// be read back afterwards.
+	RereadError string
 }
 
 // Options tunes Correct. The zero value is ready to use.
@@ -115,17 +122,41 @@ func settled(in Input, minPartitions int) error {
 	return nil
 }
 
+// inFlightDetail explains a Deferred outcome.
+const inFlightDetail = "a partition reassignment is in flight"
+
 // Correct spreads the preferred leaders of topic across racks and elects
 // them. It only ever reorders replicas within a partition.
 //
-// An error means nothing useful was done (the layout could not be read, or the
-// broker rejected the reorder). A failed election after a successful reorder
-// is reported in Result.ElectionError instead.
+// A non-nil error comes with Outcome Failed and means Correct changed nothing
+// on the broker, with one exception: a rejected reorder. The broker applies a
+// reassignment request partition by partition, so when it rejects some
+// partitions the others may already be reordered. Correct does not undo that;
+// the next run plans from whatever the layout then is.
+//
+// Once the reorder is accepted Correct returns a nil error whatever follows. A
+// failed election is reported in Result.ElectionError and a failed read of
+// the new layout in Result.RereadError.
+//
+// A reassignment in flight defers the topic, whoever started it: the layout
+// read alongside it may be a transient one. The check is made before the
+// layout is read and again right before the reorder is submitted.
 func Correct(ctx context.Context, adm Admin, topic string, racks []string, opt Options) (Result, error) {
 	opt = opt.withDefaults()
+	failed := func(res Result, err error) (Result, error) {
+		res.Outcome = OutcomeFailed
+		return res, err
+	}
+
+	busy, err := adm.HasReassignmentInFlight(ctx, topic)
+	if err != nil {
+		return failed(Result{}, fmt.Errorf("checking reassignments of topic %q: %w", topic, err))
+	}
+	if busy {
+		return Result{Outcome: OutcomeDeferred, Detail: inFlightDetail}, nil
+	}
 
 	var in Input
-	var err error
 	for attempt := 1; ; attempt++ {
 		in, err = observe(ctx, adm, topic, racks)
 		if err == nil {
@@ -135,10 +166,10 @@ func Correct(ctx context.Context, adm Admin, topic string, racks []string, opt O
 			break
 		}
 		if attempt >= opt.Attempts {
-			return Result{}, fmt.Errorf("reading the layout of topic %q: %w", topic, err)
+			return failed(Result{}, fmt.Errorf("reading the layout of topic %q: %w", topic, err))
 		}
 		if serr := opt.Sleep(ctx, opt.Backoff); serr != nil {
-			return Result{}, serr
+			return failed(Result{}, serr)
 		}
 	}
 
@@ -149,20 +180,22 @@ func Correct(ctx context.Context, adm Admin, topic string, racks []string, opt O
 		return res, nil
 	}
 
-	busy, err := adm.HasReassignmentInFlight(ctx, topic)
-	if err != nil {
-		return res, fmt.Errorf("checking reassignments of topic %q: %w", topic, err)
-	}
-	if busy {
-		res.Outcome, res.Detail = OutcomeDeferred, "a partition reassignment is in flight"
-		return res, nil
-	}
-
 	plan := Plan(in)
-	res.Outcome = OutcomeBalanced
-	if len(plan) > 0 {
+	if len(plan) == 0 {
+		res.Outcome = OutcomeBalanced
+	} else {
+		// Again, as late as possible: a reassignment that started since the
+		// first check makes the layout the plan was built on stale.
+		busy, err := adm.HasReassignmentInFlight(ctx, topic)
+		if err != nil {
+			return failed(res, fmt.Errorf("checking reassignments of topic %q: %w", topic, err))
+		}
+		if busy {
+			res.Outcome, res.Detail = OutcomeDeferred, inFlightDetail+"; it started while the layout was being read"
+			return res, nil
+		}
 		if err := adm.ReassignPartitions(ctx, topic, plan); err != nil {
-			return res, fmt.Errorf("reordering replicas of topic %q: %w", topic, err)
+			return failed(res, fmt.Errorf("reordering replicas of topic %q: %w", topic, err))
 		}
 		res.Outcome = OutcomeCorrected
 	}
@@ -197,11 +230,14 @@ func Correct(ctx context.Context, adm Admin, topic string, racks []string, opt O
 	}
 
 	if len(plan) > 0 || len(elect) > 0 {
-		after, err := observe(ctx, adm, topic, racks)
+		// Only the layout can have changed; racks and constraint are reused.
+		layout, err := adm.TopicLayout(ctx, topic)
 		if err != nil {
-			return res, fmt.Errorf("re-reading the layout of topic %q: %w", topic, err)
+			res.RereadError = err.Error()
+			return res, nil
 		}
-		res.After = Assess(after)
+		in.Partitions = layout
+		res.After = Assess(in)
 	}
 	return res, nil
 }
