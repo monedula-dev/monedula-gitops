@@ -79,7 +79,7 @@ func main() {
 		need(args, 2)
 		elect(ctx, adm, args[1])
 	case "pending":
-		pending(ctx, adm)
+		pending(ctx, cl)
 	case "observers":
 		need(args, 2)
 		observers(ctx, cl, args[1])
@@ -264,17 +264,33 @@ func elect(ctx context.Context, adm *kadm.Client, topic string) {
 	}
 }
 
-// pending lists every in-flight partition reassignment on the cluster.
-func pending(ctx context.Context, adm *kadm.Client) {
-	resps, err := adm.ListPartitionReassignments(ctx, nil)
+// pending lists every in-flight partition reassignment on the cluster. It
+// sends the raw request with null topics ("list everything"):
+// kadm.ListPartitionReassignments returns an empty result without contacting
+// the broker when it is given no topics.
+func pending(ctx context.Context, cl *kgo.Client) {
+	req := kmsg.NewPtrListPartitionReassignmentsRequest()
+	req.Topics = nil
+	resp, err := req.RequestWith(ctx, cl)
 	if err != nil {
 		fail("list partition reassignments: %v", err)
 	}
+	if err := kerr.ErrorForCode(resp.ErrorCode); err != nil {
+		msg := ""
+		if resp.ErrorMessage != nil {
+			msg = *resp.ErrorMessage
+		}
+		fail("list partition reassignments: %v %s", err, msg)
+	}
+	sort.Slice(resp.Topics, func(i, j int) bool { return resp.Topics[i].Topic < resp.Topics[j].Topic })
 	n := 0
-	for _, r := range resps.Sorted() {
-		n++
-		fmt.Printf("%s-%d replicas=%v adding=%v removing=%v\n",
-			r.Topic, r.Partition, r.Replicas, r.AddingReplicas, r.RemovingReplicas)
+	for _, t := range resp.Topics {
+		sort.Slice(t.Partitions, func(i, j int) bool { return t.Partitions[i].Partition < t.Partitions[j].Partition })
+		for _, p := range t.Partitions {
+			n++
+			fmt.Printf("%s-%d replicas=%v adding=%v removing=%v\n",
+				t.Topic, p.Partition, p.Replicas, p.AddingReplicas, p.RemovingReplicas)
+		}
 	}
 	fmt.Printf("%d reassignment(s) in flight\n", n)
 }
