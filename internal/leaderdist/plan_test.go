@@ -130,32 +130,97 @@ func TestPlanNeverPromotesOrMovesAnObserver(t *testing.T) {
 	assert.Equal(t, sorted([]int32{1, 2, 3, 4, 5, 6}), sorted(a.Replicas))
 }
 
-func TestPlanSendsObserversInReplicaOrder(t *testing.T) {
-	// The broker reported the observers in a different order than they appear
-	// in the replica list. The request must use the replica-list order, since
-	// the broker compares the trailing replicas with the observers.
-	p := obsPart(0, []int32{6, 3}, 1, 2, 4, 5, 3, 6)
-	plan := Plan(input(observerConstraint, p, obsPart(1, []int32{3, 6}, 1, 2, 4, 5, 3, 6)))
-	require.Len(t, plan, 1)
-	assert.Equal(t, []int32{3, 6}, plan[0].Observers)
-}
-
 func TestPlanSpreadsAcrossBrokers(t *testing.T) {
 	in := input(plainConstraint,
 		part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5), part(2, 1, 2, 4, 5), part(3, 1, 2, 4, 5))
-	plan := Plan(in)
-	require.Len(t, plan, 2)
-	assert.ElementsMatch(t, []int32{4, 5}, []int32{plan[0].Replicas[0], plan[1].Replicas[0]},
-		"two flips must land on two different dc2 brokers")
+	assert.Equal(t, []kafka.PartitionAssignment{
+		{Partition: 0, Replicas: []int32{4, 1, 2, 5}},
+		{Partition: 1, Replicas: []int32{5, 1, 2, 4}},
+	}, Plan(in), "two flips must land on two different dc2 brokers")
 
 	in.BrokerLeaders = map[int32]int{4: 7, 5: 0}
+	assert.Equal(t, []kafka.PartitionAssignment{
+		{Partition: 0, Replicas: []int32{5, 1, 2, 4}},
+		{Partition: 1, Replicas: []int32{5, 1, 2, 4}},
+	}, Plan(in), "the broker leading fewer partitions is chosen, both times: 1 is still fewer than 7")
+}
+
+func TestPlanPrefersAnInSyncReplica(t *testing.T) {
+	// Broker 4 leads fewer partitions but is out of sync: electing it would
+	// fail, so the in-sync broker 5 is chosen.
+	lagging := part(0, 1, 2, 4, 5)
+	lagging.ISR = []int32{1, 2, 5}
+	in := input(plainConstraint, lagging, part(1, 1, 2, 4, 5))
+	in.BrokerLeaders = map[int32]int{4: 0, 5: 7}
+	plan := Plan(in)
+	require.Len(t, plan, 1)
+	assert.Equal(t, []int32{5, 1, 2, 4}, plan[0].Replicas)
+
+	// Nothing of dc2 is in sync: fall back to any non-observer, fewest leaders
+	// first.
+	lagging.ISR = []int32{1, 2}
+	in = input(plainConstraint, lagging, part(1, 1, 2, 4, 5))
+	in.BrokerLeaders = map[int32]int{4: 7, 5: 0}
 	plan = Plan(in)
-	assert.Equal(t, int32(5), plan[0].Replicas[0], "the broker leading fewer partitions is chosen first")
+	require.Len(t, plan, 1)
+	assert.Equal(t, []int32{5, 1, 2, 4}, plan[0].Replicas)
+}
+
+func cloneInput(in Input) Input {
+	out := in
+	out.Racks = slices.Clone(in.Racks)
+	out.Partitions = slices.Clone(in.Partitions)
+	for i, p := range out.Partitions {
+		out.Partitions[i].Replicas = slices.Clone(p.Replicas)
+		out.Partitions[i].ISR = slices.Clone(p.ISR)
+		out.Partitions[i].Observers = slices.Clone(p.Observers)
+	}
+	return out
+}
+
+func TestPlanDoesNotMutateItsInput(t *testing.T) {
+	in := input(observerConstraint,
+		obsPart(1, []int32{3, 6}, 1, 2, 4, 5, 3, 6),
+		obsPart(0, []int32{3, 6}, 1, 2, 4, 5, 3, 6))
+	in.BrokerLeaders = map[int32]int{1: 2}
+	want := cloneInput(in)
+	require.NotEmpty(t, Plan(in))
+	assert.Equal(t, want, in)
+	assert.Equal(t, map[int32]int{1: 2}, in.BrokerLeaders)
+}
+
+func TestPlanIgnoresTheOrderOfItsInput(t *testing.T) {
+	ordered := input(plainConstraint,
+		part(0, 1, 2, 4, 5), part(1, 2, 3, 5, 6), part(2, 3, 1, 6, 4),
+		part(3, 1, 2, 4, 5), part(4, 2, 3, 5, 6), part(5, 3, 1, 6, 4))
+	shuffled := cloneInput(ordered)
+	slices.Reverse(shuffled.Partitions)
+	shuffled.Partitions[0], shuffled.Partitions[3] = shuffled.Partitions[3], shuffled.Partitions[0]
+
+	want := Plan(ordered)
+	require.Len(t, want, 3)
+	assert.Equal(t, want, Plan(shuffled))
+}
+
+func TestPlanThreeRacksUnequalStart(t *testing.T) {
+	racks := map[int32]string{1: "a", 2: "b", 3: "c"}
+	c := `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a"}},{"count":1,"constraints":{"rack":"b"}},{"count":1,"constraints":{"rack":"c"}}]}`
+	in := Input{Racks: []string{"a", "b", "c"}, BrokerRacks: racks, Constraint: c, Partitions: []kafka.PartitionLayout{
+		part(0, 1, 2, 3), part(1, 1, 2, 3), part(2, 1, 2, 3), part(3, 1, 2, 3), part(4, 1, 2, 3),
+		part(5, 2, 1, 3), part(6, 3, 1, 2)}}
+	require.Equal(t, map[string]int{"a": 5, "b": 1, "c": 1}, Assess(in).PreferredByRack)
+
+	plan := Plan(in)
+	require.Len(t, plan, 2, "5/1/1 needs two flips")
+	after := Assess(apply(in, plan))
+	assert.True(t, after.Balanced)
+	assert.Equal(t, map[string]int{"a": 3, "b": 2, "c": 2}, after.PreferredByRack)
 }
 
 func TestPlanMovesALeaderFromAnUndeclaredRack(t *testing.T) {
 	racks := map[int32]string{1: "dc1", 2: "dc1", 4: "dc2", 5: "dc2", 7: "dc3"}
-	in := Input{Racks: []string{"dc1", "dc2"}, BrokerRacks: racks, Constraint: plainConstraint,
+	c := `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"dc1"}},{"count":1,"constraints":{"rack":"dc2"}},{"count":1,"constraints":{"rack":"dc3"}}],"observers":[]}`
+	in := Input{Racks: []string{"dc1", "dc2"}, BrokerRacks: racks, Constraint: c,
 		Partitions: []kafka.PartitionLayout{part(0, 7, 1, 4), part(1, 1, 2, 4)}}
 	assert.False(t, Assess(in).Balanced)
 	plan := Plan(in)
@@ -172,9 +237,25 @@ func TestSkipRules(t *testing.T) {
 	}{
 		{"no constraint on the topic", input("", part(0, 1, 2, 4, 5)), SkipNoConstraint},
 		{"constraint is not JSON", input("{", part(0, 1, 2, 4, 5)), SkipInvalidConstraint},
+		{"constraint with a negative count",
+			input(`{"version":1,"replicas":[{"count":6}],"observers":[{"count":-2}]}`, part(0, 1, 2, 4, 5)), SkipInvalidConstraint},
 		{"observers declared but not reported", input(observerConstraint, part(0, 1, 2, 4, 5, 3, 6)), SkipObserversNotReported},
-		{"no replica in a declared rack", input(plainConstraint, part(0, 1, 2, 3)), SkipNoReplicaInRack},
-		{"only an observer in a declared rack", input(observerConstraint, obsPart(0, []int32{6}, 1, 2, 6)), SkipNoReplicaInRack},
+		// Brokers 8 and 9 have no rack.
+		{"no replica in a declared rack", input(plainConstraint, part(0, 1, 2, 3, 9)), SkipNoReplicaInRack},
+		{"only an observer in a declared rack", input(observerConstraint, obsPart(0, []int32{3, 6}, 1, 2, 8, 9, 3, 6)), SkipNoReplicaInRack},
+		{"fewer observers reported than the constraint lists",
+			input(observerConstraint, obsPart(0, []int32{3}, 1, 2, 4, 5, 3, 6)), SkipLayoutMismatch},
+		{"more observers reported than the constraint lists",
+			input(plainConstraint, obsPart(0, []int32{5}, 1, 2, 4, 5)), SkipLayoutMismatch},
+		{"observers are not the trailing replicas",
+			input(observerConstraint, obsPart(0, []int32{3, 6}, 1, 3, 4, 5, 2, 6)), SkipLayoutMismatch},
+		{"observers reported in another order than the replica list",
+			input(observerConstraint, obsPart(0, []int32{6, 3}, 1, 2, 4, 5, 3, 6)), SkipLayoutMismatch},
+		{"more replicas than the constraint places (a reassignment's union set)",
+			input(plainConstraint, part(0, 1, 2, 4, 5, 3)), SkipLayoutMismatch},
+		{"fewer replicas than the constraint places", input(plainConstraint, part(0, 1, 2, 4)), SkipLayoutMismatch},
+		{"one bad partition among good ones",
+			input(observerConstraint, obsPart(0, []int32{3, 6}, 1, 2, 4, 5, 3, 6), obsPart(1, []int32{3}, 1, 2, 4, 5, 3, 6)), SkipLayoutMismatch},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -183,5 +264,39 @@ func TestSkipRules(t *testing.T) {
 			assert.NotEmpty(t, a.SkipDetail)
 			assert.Empty(t, Plan(tc.in))
 		})
+	}
+}
+
+func TestSkipsUnusableRacks(t *testing.T) {
+	for name, racks := range map[string][]string{
+		"none":            nil,
+		"one":             {"dc1"},
+		"an empty name":   {"dc1", ""},
+		"the same twice":  {"dc1", "dc1"},
+		"empty and alone": {""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := input(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+			in.Racks = racks
+			a := Assess(in)
+			assert.Equal(t, SkipInvalidRacks, a.SkipReason)
+			assert.NotEmpty(t, a.SkipDetail)
+			assert.Empty(t, Plan(in))
+		})
+	}
+}
+
+func TestTopicsWithoutObserversQualify(t *testing.T) {
+	// Confluent Server reports an empty observers field; Apache Kafka reports
+	// none. The constraint may carry an empty observers list or leave it out.
+	reported := part(0, 1, 2, 4, 5)
+	reported.Observers, reported.ObserversReported = []int32{}, true
+	noKey := `{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":2,"constraints":{"rack":"dc2"}}]}`
+	for _, c := range []string{plainConstraint, noKey} {
+		for _, p := range []kafka.PartitionLayout{reported, part(0, 1, 2, 4, 5)} {
+			in := input(c, p, part(1, 1, 2, 4, 5))
+			assert.Empty(t, Assess(in).SkipReason)
+			assert.Len(t, Plan(in), 1)
+		}
 	}
 }

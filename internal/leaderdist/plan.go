@@ -22,6 +22,11 @@ const (
 	SkipInvalidConstraint    = "InvalidPlacementConstraint"
 	SkipObserversNotReported = "ObserversNotReported"
 	SkipNoReplicaInRack      = "NoReplicaInRack"
+	// SkipLayoutMismatch: a partition's replicas or observers are not what the
+	// constraint places, so the reported roles cannot be trusted.
+	SkipLayoutMismatch = "LayoutDoesNotMatchConstraint"
+	// SkipInvalidRacks: fewer than two distinct, non-empty racks were declared.
+	SkipInvalidRacks = "InvalidRacks"
 )
 
 // Input is everything the planner looks at.
@@ -53,21 +58,44 @@ type Assessment struct {
 	SkipDetail string
 }
 
-// constraintObservers returns how many observers the constraint asks for.
-func constraintObservers(constraint string) (int, error) {
+// constraintCounts returns how many replicas and how many observers the
+// constraint places per partition. A constraint without observers carries an
+// empty observers list or none at all.
+func constraintCounts(constraint string) (replicas, observers int, err error) {
+	type group struct {
+		Count int `json:"count"`
+	}
 	var c struct {
-		Observers []struct {
-			Count int `json:"count"`
-		} `json:"observers"`
+		Replicas  []group `json:"replicas"`
+		Observers []group `json:"observers"`
 	}
 	if err := json.Unmarshal([]byte(constraint), &c); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	n := 0
+	for _, g := range slices.Concat(c.Replicas, c.Observers) {
+		if g.Count < 0 {
+			return 0, 0, fmt.Errorf("negative count %d", g.Count)
+		}
+	}
+	for _, r := range c.Replicas {
+		replicas += r.Count
+	}
 	for _, o := range c.Observers {
-		n += o.Count
+		observers += o.Count
 	}
-	return n, nil
+	return replicas, observers, nil
+}
+
+// validRacks reports whether racks are at least two distinct, non-empty names.
+func validRacks(racks []string) bool {
+	seen := map[string]bool{}
+	for _, r := range racks {
+		if r == "" || seen[r] {
+			return false
+		}
+		seen[r] = true
+	}
+	return len(racks) >= 2
 }
 
 // candidates returns the replicas of p that may become preferred leader in
@@ -94,17 +122,36 @@ func Assess(in Input) Assessment {
 		a.PreferredByRack[r], a.LeadersByRack[r] = 0, 0
 	}
 
+	if !validRacks(in.Racks) {
+		return skip(a, SkipInvalidRacks, "leader distribution needs at least two distinct, non-empty racks, got %q", in.Racks)
+	}
 	if in.Constraint == "" {
 		return skip(a, SkipNoConstraint, "the topic has no %s; it was created with an explicit replication factor", ConstraintKey)
 	}
-	wantObservers, err := constraintObservers(in.Constraint)
+	wantReplicas, wantObservers, err := constraintCounts(in.Constraint)
 	if err != nil {
-		return skip(a, SkipInvalidConstraint, "%s is not valid JSON: %v", ConstraintKey, err)
+		return skip(a, SkipInvalidConstraint, "%s cannot be read: %v", ConstraintKey, err)
 	}
 	for _, p := range in.Partitions {
 		if wantObservers > 0 && !p.ObserversReported {
 			return skip(a, SkipObserversNotReported,
 				"partition %d: the constraint lists observers but the broker did not report which replicas they are", p.Partition)
+		}
+		// The broker does not protect roles, so the reported observers are
+		// only trusted when the whole partition is exactly what the constraint
+		// places. Anything else (a reassignment's union replica set, a
+		// partial or reordered observers field) is left alone.
+		if len(p.Replicas) != wantReplicas+wantObservers {
+			return skip(a, SkipLayoutMismatch, "partition %d has %d replica(s) %v, the constraint places %d replica(s) and %d observer(s)",
+				p.Partition, len(p.Replicas), p.Replicas, wantReplicas, wantObservers)
+		}
+		if len(p.Observers) != wantObservers {
+			return skip(a, SkipLayoutMismatch, "partition %d: the broker reports %d observer(s) %v, the constraint lists %d",
+				p.Partition, len(p.Observers), p.Observers, wantObservers)
+		}
+		if !slices.Equal(p.Replicas[len(p.Replicas)-wantObservers:], p.Observers) {
+			return skip(a, SkipLayoutMismatch, "partition %d: the reported observers %v are not the trailing replicas of %v",
+				p.Partition, p.Observers, p.Replicas)
 		}
 		for _, rack := range in.Racks {
 			if len(candidates(p, in.BrokerRacks, rack)) == 0 {
@@ -202,7 +249,12 @@ func Plan(in Input) []kafka.PartitionAssignment {
 		}
 		p := parts[donor]
 
+		// Prefer a replica that is in sync, so the election that follows can
+		// succeed; fall back to any non-observer when none is.
 		cands := candidates(p, in.BrokerRacks, to)
+		if inSync := slices.DeleteFunc(slices.Clone(cands), func(r int32) bool { return !slices.Contains(p.ISR, r) }); len(inSync) > 0 {
+			cands = inSync
+		}
 		chosen := cands[0]
 		for _, c := range cands[1:] {
 			if leaders[c] < leaders[chosen] || (leaders[c] == leaders[chosen] && c < chosen) {
