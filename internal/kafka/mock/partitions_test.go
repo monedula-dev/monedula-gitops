@@ -60,9 +60,28 @@ func TestMockReassignRejectsLikeTheBroker(t *testing.T) {
 		{Partition: 1, Replicas: []int32{3, 1, 2, 4, 5, 6}, Observers: []int32{3, 6}}})
 	require.ErrorContains(t, err, "INVALID_REPLICA_ASSIGNMENT")
 
+	// The right number of observers at the end, but not the same replicas:
+	// in-sync replica 5 and observer 6 swapped roles. The real broker accepts
+	// this; the mock does not, so a test catches the product doing it.
+	err = c.ReassignPartitions(ctx, "orders", []kafka.PartitionAssignment{
+		{Partition: 1, Replicas: []int32{4, 1, 2, 6, 3, 5}, Observers: []int32{3, 5}}})
+	require.ErrorContains(t, err, "INVALID_REPLICA_ASSIGNMENT")
+	l, _ := c.TopicLayout(ctx, "orders")
+	assert.Equal(t, []int32{3, 6}, l[1].Observers)
+
 	// Correct.
 	require.NoError(t, c.ReassignPartitions(ctx, "orders", []kafka.PartitionAssignment{
 		{Partition: 1, Replicas: []int32{4, 1, 2, 5, 3, 6}, Observers: []int32{3, 6}}}))
+}
+
+func TestMockElectRejectsUnknownTopicsAndPartitions(t *testing.T) {
+	c := layoutClient()
+	ctx := context.Background()
+	require.ErrorContains(t, c.ElectPreferredLeaders(ctx, "missing", []int32{0}), "UNKNOWN_TOPIC_OR_PARTITION")
+
+	err := c.ElectPreferredLeaders(ctx, "orders", []int32{0, 7})
+	require.ErrorContains(t, err, "partition 7")
+	require.ErrorContains(t, err, "UNKNOWN_TOPIC_OR_PARTITION")
 }
 
 func TestMockLayoutReadsAreCopies(t *testing.T) {

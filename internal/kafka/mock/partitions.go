@@ -85,7 +85,10 @@ func sameSet(a, b []int32) bool {
 
 // ReassignPartitions applies the new replica order. It rejects what the broker
 // rejects: a changed replica set, and observers that are missing or not the
-// trailing entries when the partition has observers.
+// trailing entries when the partition has observers. It is stricter than the
+// broker in one respect: the observers must be the same replicas as before.
+// The broker accepts a request that swaps the roles of two replicas; no caller
+// may send one, so here it fails.
 func (c *Client) ReassignPartitions(_ context.Context, topic string, assignments []kafka.PartitionAssignment) error {
 	if err := c.record("ReassignPartitions " + topic); err != nil {
 		return err
@@ -106,7 +109,7 @@ func (c *Client) ReassignPartitions(_ context.Context, topic string, assignments
 		}
 		if len(next[i].Observers) > 0 || len(a.Observers) > 0 {
 			n := len(a.Observers)
-			if n != len(next[i].Observers) || n > len(a.Replicas) ||
+			if !sameSet(next[i].Observers, a.Observers) || n > len(a.Replicas) ||
 				!slices.Equal(a.Replicas[len(a.Replicas)-n:], a.Observers) {
 				return invalid
 			}
@@ -119,11 +122,20 @@ func (c *Client) ReassignPartitions(_ context.Context, topic string, assignments
 }
 
 // ElectPreferredLeaders makes the first replica the leader of each partition.
+// An unknown topic or partition is an error and elects nothing.
 func (c *Client) ElectPreferredLeaders(_ context.Context, topic string, partitions []int32) error {
 	if err := c.record("ElectPreferredLeaders " + topic); err != nil {
 		return err
 	}
-	l := c.layouts[topic]
+	l, ok := c.layouts[topic]
+	if !ok {
+		return fmt.Errorf("topic %q: UNKNOWN_TOPIC_OR_PARTITION", topic)
+	}
+	for _, p := range partitions {
+		if !slices.ContainsFunc(l, func(pl kafka.PartitionLayout) bool { return pl.Partition == p }) {
+			return fmt.Errorf("topic %q partition %d: UNKNOWN_TOPIC_OR_PARTITION", topic, p)
+		}
+	}
 	for i := range l {
 		if slices.Contains(partitions, l[i].Partition) && len(l[i].Replicas) > 0 {
 			l[i].Leader = l[i].Replicas[0]
