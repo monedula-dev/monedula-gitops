@@ -58,3 +58,41 @@ func TestObserveReturnsReadErrors(t *testing.T) {
 	_, err := Observe(context.Background(), c, "orders", racks, nil)
 	require.ErrorContains(t, err, "REQUEST_TIMED_OUT")
 }
+
+func TestObserveListsDriftedPartitionsInOrder(t *testing.T) {
+	d3, d1 := part(3, 4, 5, 1, 2), part(1, 1, 2, 4, 5)
+	d3.Leader, d1.Leader = 1, 2
+	c := cluster(plainConstraint, d3, part(2, 4, 5, 1, 2), d1, part(0, 1, 2, 4, 5))
+	obs, err := Observe(context.Background(), c, "orders", racks, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []int32{1, 3}, obs.Drifted)
+}
+
+func TestObserveIgnoresPartitionsWithoutALeader(t *testing.T) {
+	headless := part(1, 4, 5, 1, 2)
+	headless.Leader = -1
+	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), headless)
+	obs, err := Observe(context.Background(), c, "orders", racks, nil)
+	require.NoError(t, err)
+	assert.Empty(t, obs.Drifted, "an election cannot succeed without a leader")
+}
+
+func TestObserveOfASkippedTopicReportsNoFlipsOrDrift(t *testing.T) {
+	drifted := part(1, 1, 2, 4, 5)
+	drifted.Leader = 2
+	c := cluster("", part(0, 1, 2, 4, 5), drifted)
+	obs, err := Observe(context.Background(), c, "orders", racks, nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, obs.Assessment.SkipReason)
+	assert.Zero(t, obs.Flips)
+	assert.Nil(t, obs.Drifted)
+}
+
+func TestObserveReadsRacksItselfButNeverTheClusterLeaders(t *testing.T) {
+	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+	w := watch(c)
+	_, err := Observe(context.Background(), w, "orders", racks, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, w.reads["BrokerRacks"])
+	assert.Zero(t, w.reads["LeaderCounts"])
+}

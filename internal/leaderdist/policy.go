@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// Flap detection: more than MaxCorrections inside CorrectionWindow pauses the
-// topic until the oldest one ages out or the policy changes.
+// Flap detection: once MaxCorrections corrections lie inside CorrectionWindow
+// the next one is refused and the topic is paused until the oldest ages out or
+// the policy changes.
 const (
 	MaxCorrections   = 3
 	CorrectionWindow = 24 * time.Hour
@@ -74,7 +76,11 @@ type Decision struct {
 
 // Fingerprint identifies a policy by its racks and settle time.
 func Fingerprint(racks []string, settle time.Duration) string {
-	return strings.Join(racks, ",") + "|" + settle.String()
+	quoted := make([]string, len(racks))
+	for i, r := range racks {
+		quoted[i] = strconv.Quote(r)
+	}
+	return strings.Join(quoted, ",") + "|" + settle.String()
 }
 
 // RecordCorrection returns the state after a correction made at now.
@@ -117,17 +123,26 @@ func Decide(in PolicyInput) Decision {
 			d.State.SkewedSince = &now
 		}
 	}
+	// A clock in the future (the wall clock stepped back) counts from now.
+	if d.State.SkewedSince != nil && d.State.SkewedSince.After(in.Now) {
+		now := in.Now
+		d.State.SkewedSince = &now
+	}
 
 	switch {
 	case obs.InFlight:
-		startClock()
+		// The layout was not read, so the topic was not seen skewed: keep a
+		// running clock, never start one.
 		d.Reason, d.Message = ReasonSkewed, "a reassignment is in flight for this topic; its layout is looked at again when it finishes"
 		d.RequeueAfter = inFlightRecheck
 		return d
 	case obs.Assessment.SkipReason != "":
 		d.State.SkewedSince = nil
 		d.Reason = ReasonSkipped
-		d.Message = obs.Assessment.SkipReason + ": " + obs.Assessment.SkipDetail
+		d.Message = obs.Assessment.SkipReason
+		if obs.Assessment.SkipDetail != "" {
+			d.Message += ": " + obs.Assessment.SkipDetail
+		}
 		return d
 	case obs.Flips == 0:
 		d.State.SkewedSince = nil

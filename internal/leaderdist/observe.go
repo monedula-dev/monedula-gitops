@@ -20,7 +20,8 @@ type Observation struct {
 	// topic is balanced or skipped.
 	Flips int
 	// Drifted lists the partitions whose leader is not their preferred
-	// replica, in partition order.
+	// replica, in partition order. Partitions without a leader are left out:
+	// an election cannot succeed there.
 	Drifted []int32
 }
 
@@ -51,7 +52,7 @@ func Observe(ctx context.Context, adm Admin, topic string, racks []string, broke
 	}
 	obs.Flips = len(Plan(in))
 	for _, p := range in.Partitions {
-		if len(p.Replicas) > 0 && p.Leader != p.Replicas[0] {
+		if len(p.Replicas) > 0 && p.Leader >= 0 && p.Leader != p.Replicas[0] {
 			obs.Drifted = append(obs.Drifted, p.Partition)
 		}
 	}
