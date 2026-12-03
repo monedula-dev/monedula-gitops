@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/monedula-dev/monedula-gitops/internal/kafka"
 	kafkamock "github.com/monedula-dev/monedula-gitops/internal/kafka/mock"
 )
 
@@ -173,4 +174,61 @@ func assertNoCall(t *testing.T, k *kafkamock.Client, method string) {
 	for _, c := range k.Calls() {
 		assert.False(t, strings.HasPrefix(c, method+" "), "unexpected call %q", c)
 	}
+}
+
+func TestRebalanceLeadersDryRunChangesNothing(t *testing.T) {
+	manifests, clusterFile, k := leaderCmdFixture(t)
+
+	out, err := run(t, rebalanceArgs(manifests, clusterFile, "--dry-run")...)
+	require.NoError(t, err)
+
+	assert.Contains(t, out, "topic skewed: would correct 1 partition(s) (dc1=2 dc2=0)")
+	assert.Contains(t, out, "topic even: balanced (dc1=1 dc2=1)")
+	assert.Contains(t, out, "topic watched: skipped (reconciliation mode is ObserveOnly)")
+	assert.Contains(t, out, "leader distribution: 1 would be corrected, 1 balanced, 1 skipped, 0 deferred, 0 failed")
+	assertNoCall(t, k, "ReassignPartitions")
+	assertNoCall(t, k, "ElectPreferredLeaders")
+	assert.Equal(t, []int32{1, 1}, preferred(t, k, "skewed"))
+}
+
+func TestRebalanceLeadersDryRunReportsDriftedLeaders(t *testing.T) {
+	manifests, clusterFile, k := leaderCmdFixture(t)
+	// Balanced preferred leaders, but partition 1 is led by a dc1 broker.
+	p0 := reportPart(0, 1, 2, 4, 5)
+	p1 := reportPart(1, 4, 5, 1, 2)
+	p1.Leader = 1
+	k.SetTopicLayout("even", []kafka.PartitionLayout{p0, p1})
+
+	out, err := run(t, rebalanceArgs(manifests, clusterFile, "--dry-run", "--topic", "even")...)
+	require.NoError(t, err)
+
+	assert.Contains(t, out, "topic even: balanced (dc1=1 dc2=1); would elect the preferred leader of 1 partition(s)")
+}
+
+func TestRebalanceLeadersDryRunReportsADeferredTopic(t *testing.T) {
+	manifests, clusterFile, k := leaderCmdFixture(t)
+	k.SetReassignmentInFlight("skewed", true)
+
+	out, err := run(t, rebalanceArgs(manifests, clusterFile, "--dry-run")...)
+	require.NoError(t, err)
+
+	assert.Contains(t, out, "topic skewed: deferred (a reassignment is in flight for this topic)")
+	assert.Contains(t, out, "1 deferred")
+}
+
+func TestRebalanceLeadersElectsDriftedLeadersOfABalancedTopic(t *testing.T) {
+	ldFast(t)
+	manifests, clusterFile, k := leaderCmdFixture(t)
+	p0 := reportPart(0, 1, 2, 4, 5)
+	p1 := reportPart(1, 4, 5, 1, 2)
+	p1.Leader = 1
+	k.SetTopicLayout("even", []kafka.PartitionLayout{p0, p1})
+
+	out, err := run(t, rebalanceArgs(manifests, clusterFile, "--topic", "even")...)
+	require.NoError(t, err)
+
+	assert.Contains(t, out, "topic even: balanced (dc1=1 dc2=1)")
+	layout, lerr := k.TopicLayout(context.Background(), "even")
+	require.NoError(t, lerr)
+	assert.Equal(t, int32(4), layout[1].Leader)
 }
