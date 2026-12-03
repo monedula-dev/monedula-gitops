@@ -44,6 +44,10 @@ const mockMDSAnnotation = "gitops.monedula.dev/mock-mds-file"
 // real REST endpoint.
 const mockRESTAnnotation = "gitops.monedula.dev/mock-rest-file"
 
+// errNoClusterSelected is the message of a command that needs one cluster when
+// several are loaded and --cluster does not pick one.
+const errNoClusterSelected = "multiple clusters loaded; use --cluster to select one"
+
 // buildLiveClient resolves the live AdminClient for the selected cluster and a
 // cleanup func the caller must defer.
 //
@@ -57,7 +61,7 @@ const mockRESTAnnotation = "gitops.monedula.dev/mock-rest-file"
 func buildLiveClient(plan *pipeline.Plan, clusterConfigFiles []string) (kafka.AdminClient, func(), error) {
 	noop := func() {}
 	if plan.SelectedCluster == "" {
-		return nil, noop, &ExitError{Code: 2, Msg: "multiple clusters loaded; use --cluster to select one"}
+		return nil, noop, &ExitError{Code: 2, Msg: errNoClusterSelected}
 	}
 
 	cl := plan.Clusters[plan.SelectedCluster]
@@ -94,7 +98,7 @@ func buildLiveClient(plan *pipeline.Plan, clusterConfigFiles []string) (kafka.Ad
 // them as ExitError{2}.
 func buildSchemaClient(plan *pipeline.Plan, clusterConfigFiles []string) (schemaregistry.Client, error) {
 	if plan.SelectedCluster == "" {
-		return nil, &ExitError{Code: 2, Msg: "multiple clusters loaded; use --cluster to select one"}
+		return nil, &ExitError{Code: 2, Msg: errNoClusterSelected}
 	}
 	cl := plan.Clusters[plan.SelectedCluster]
 	if cl == nil || cl.Spec.SchemaRegistry == nil {
@@ -135,7 +139,7 @@ func baseDir(clusterConfigFiles []string) string {
 // plain; the caller wraps them as ExitError{2}.
 func buildMDSClient(plan *pipeline.Plan, clusterConfigFiles []string) (mds.Client, error) {
 	if plan.SelectedCluster == "" {
-		return nil, &ExitError{Code: 2, Msg: "multiple clusters loaded; use --cluster to select one"}
+		return nil, &ExitError{Code: 2, Msg: errNoClusterSelected}
 	}
 	cl := plan.Clusters[plan.SelectedCluster]
 
@@ -166,7 +170,7 @@ func buildMDSClient(plan *pipeline.Plan, clusterConfigFiles []string) (mds.Clien
 // and wrap any other error as ExitError{Code: 2}.
 func buildRESTClient(plan *pipeline.Plan, clusterConfigFiles []string) (kafkarest.Client, error) {
 	if plan.SelectedCluster == "" {
-		return nil, &ExitError{Code: 2, Msg: "multiple clusters loaded; use --cluster to select one"}
+		return nil, &ExitError{Code: 2, Msg: errNoClusterSelected}
 	}
 	cl := plan.Clusters[plan.SelectedCluster]
 

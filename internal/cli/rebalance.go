@@ -80,9 +80,12 @@ type rebalanceTarget struct {
 // topics the run covers, sorted by Kafka topic name. It reads nothing from the
 // cluster, so a mistake in the flags is reported before any connection.
 func rebalanceTargets(plan *pipeline.Plan, only []string) ([]string, []rebalanceTarget, error) {
+	if plan.SelectedCluster == "" {
+		return nil, nil, &ExitError{Code: 2, Msg: errNoClusterSelected}
+	}
 	cl := plan.Clusters[plan.SelectedCluster]
 	if cl == nil {
-		return nil, nil, &ExitError{Code: 2, Msg: "no cluster selected"}
+		return nil, nil, &ExitError{Code: 2, Msg: fmt.Sprintf("cluster %q is not loaded", plan.SelectedCluster)}
 	}
 	racks := cl.Spec.Defaults.LeaderDistributionRacks()
 	if len(racks) == 0 {
@@ -93,10 +96,6 @@ func rebalanceTargets(plan *pipeline.Plan, only []string) ([]string, []rebalance
 	var targets []rebalanceTarget
 	declared := map[string]bool{}
 	for _, t := range plan.Topics {
-		// Without --cluster the plan keeps every loaded topic.
-		if ref := t.Spec.ClusterRef.Name; ref != "" && ref != plan.SelectedCluster {
-			continue
-		}
 		name := t.ResolvedTopicName()
 		declared[name] = true
 		if len(only) > 0 && !slices.Contains(only, name) {
@@ -153,11 +152,16 @@ func rebalanceLeaders(ctx context.Context, w io.Writer, admin kafka.AdminClient,
 		_, _ = fmt.Fprintf(w, "leader distribution: failed: listing topics: %v\n", err)
 		return false
 	}
-	constraints := make(map[string]string, len(live))
+	// A topic listed without its config has no known constraint: the
+	// observation reads it.
+	constraints := make(map[string]*string, len(live))
 	exists := make(map[string]bool, len(live))
 	for _, lt := range live {
 		exists[lt.Name] = true
-		constraints[lt.Name] = lt.Config[leaderdist.ConstraintKey]
+		if lt.Config != nil {
+			c := lt.Config[leaderdist.ConstraintKey]
+			constraints[lt.Name] = &c
+		}
 	}
 	// Broker racks and cluster-wide leader counts, read once for all topics.
 	state, err := leaderdist.ReadClusterState(ctx, adm)
@@ -169,10 +173,12 @@ func rebalanceLeaders(ctx context.Context, w io.Writer, admin kafka.AdminClient,
 	opt.Cluster = state
 
 	var corrected, balanced, skipped, deferred, failed int
+	stopped := false
 	for i, tg := range targets {
 		if err := ctx.Err(); err != nil {
 			_, _ = fmt.Fprintf(w, "leader distribution: stopped: %v; %d topic(s) not attempted\n", err, len(targets)-i)
 			failed += len(targets) - i
+			stopped = true
 			break
 		}
 		switch {
@@ -186,8 +192,7 @@ func rebalanceLeaders(ctx context.Context, w io.Writer, admin kafka.AdminClient,
 			continue
 		}
 		if dryRun {
-			c := constraints[tg.name]
-			obs, err := leaderdist.ObserveWith(ctx, adm, tg.name, racks, leaderdist.Known{BrokerRacks: state.BrokerRacks, Constraint: &c})
+			obs, err := leaderdist.ObserveWith(ctx, adm, tg.name, racks, leaderdist.Known{BrokerRacks: state.BrokerRacks, Constraint: constraints[tg.name]})
 			if err != nil {
 				line(tg.name, "failed: %v", err)
 				failed++
@@ -228,13 +233,19 @@ func rebalanceLeaders(ctx context.Context, w io.Writer, admin kafka.AdminClient,
 			balanced++
 		}
 	}
+	if err := ctx.Err(); err != nil && !stopped {
+		// Cancelled while the last topic was handled: whatever that topic's
+		// line says, the run was cut short.
+		_, _ = fmt.Fprintf(w, "leader distribution: stopped: %v\n", err)
+		stopped = true
+	}
 	verb := "corrected"
 	if dryRun {
 		verb = "would be corrected"
 	}
 	_, _ = fmt.Fprintf(w, "leader distribution: %d %s, %d balanced, %d skipped, %d deferred, %d failed\n",
 		corrected, verb, balanced, skipped, deferred, failed)
-	return failed == 0
+	return failed == 0 && !stopped
 }
 
 // describeLeaderObservation is the dry-run counterpart of describeLeaderResult.
@@ -243,7 +254,7 @@ func describeLeaderObservation(obs leaderdist.Observation, racks []string) (text
 	spread := "(" + rackCountsText(racks, obs.Assessment.PreferredByRack) + ")"
 	switch {
 	case obs.InFlight:
-		return "deferred (a reassignment is in flight for this topic)", leaderdist.OutcomeDeferred
+		return "deferred (" + leaderdist.InFlightDetail + ")", leaderdist.OutcomeDeferred
 	case obs.Assessment.SkipReason != "":
 		return fmt.Sprintf("skipped (%s: %s)", obs.Assessment.SkipReason, obs.Assessment.SkipDetail), leaderdist.OutcomeSkipped
 	case obs.Flips > 0:
