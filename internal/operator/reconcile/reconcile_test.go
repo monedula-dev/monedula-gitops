@@ -2427,3 +2427,140 @@ func TestReconcileTopicPlacementChangeDetectOnlyReportsOnly(t *testing.T) {
 		t.Fatalf("TopicSynced = %v, want False", s)
 	}
 }
+
+const (
+	declaredPlacement  = `{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":2,"constraints":{"rack":"dc2"}}]}`
+	otherPlacement     = `{"version":1,"replicas":[{"count":3,"constraints":{"rack":"dc1"}}]}`
+	placementConfigKey = "confluent.placement.constraints"
+)
+
+// placementReconcileCluster declares constraints on the cluster; the topic
+// itself sets no placement config.
+func placementReconcileCluster(constraints string) *v1alpha1.KafkaCluster {
+	cl := cluster()
+	cl.Spec.Defaults = &v1alpha1.ClusterDefaults{ReplicaPlacement: &v1alpha1.ReplicaPlacement{Constraints: constraints}}
+	return cl
+}
+
+func liveWithPlacement(constraint string) []kafka.TopicState {
+	cfg := map[string]string{"retention.ms": "604800000"}
+	if constraint != "" {
+		cfg[placementConfigKey] = constraint
+	}
+	return []kafka.TopicState{{Name: "payments.orders", Partitions: 3, Config: cfg}}
+}
+
+func TestReconcileTopicDeclaredConstraintDifferingFromLiveIsBlockedWithoutApproval(t *testing.T) {
+	k := kafkamock.New(liveWithPlacement(otherPlacement), nil)
+	tp := baseTopic("Enforce")
+
+	st, err := ReconcileTopic(context.Background(), tp, placementReconcileCluster(declaredPlacement), k, nil, stubResolver{}, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("a blocked op is terminal, want nil error, got: %v", err)
+	}
+	if got := k.Calls(); len(got) != 0 {
+		t.Fatalf("blocked placement change must not call the cluster: %v", got)
+	}
+	if st.Phase != v1alpha1.PhaseError {
+		t.Fatalf("phase = %q, want Error when the placement change is blocked", st.Phase)
+	}
+	if st.Drift == nil || !st.Drift.Detected {
+		t.Fatalf("drift should remain detected: %+v", st.Drift)
+	}
+}
+
+func TestReconcileTopicDeclaredConstraintAppliedOnceWithApproval(t *testing.T) {
+	k := kafkamock.New(liveWithPlacement(otherPlacement), nil)
+	tp := baseTopic("Enforce")
+	tp.Annotations = map[string]string{"gitops.monedula.dev/allow-destructive": "true"}
+	cl := placementReconcileCluster(declaredPlacement)
+
+	st, err := ReconcileTopic(context.Background(), tp, cl, k, nil, stubResolver{}, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("approved apply, want nil error, got: %v", err)
+	}
+	if got := k.Calls(); len(got) != 1 || got[0] != "UpdateTopicConfig payments.orders" {
+		t.Fatalf("calls = %v, want [UpdateTopicConfig payments.orders]", got)
+	}
+	if st.Phase != v1alpha1.PhaseReady {
+		t.Fatalf("phase = %q, want Ready", st.Phase)
+	}
+	live, _ := k.GetTopic(context.Background(), "payments.orders")
+	if live.Config[placementConfigKey] != declaredPlacement {
+		t.Fatalf("live constraint = %q, want the declared one", live.Config[placementConfigKey])
+	}
+
+	// The next pass finds nothing to do.
+	if _, err := ReconcileTopic(context.Background(), tp, cl, k, nil, stubResolver{}, nil, nil, nil, nil); err != nil {
+		t.Fatalf("second pass: %v", err)
+	}
+	if got := k.Calls(); len(got) != 1 {
+		t.Fatalf("second pass must not call the cluster again: %v", got)
+	}
+}
+
+func TestReconcileTopicDeclaredConstraintDetectOnlyReportsOnly(t *testing.T) {
+	k := kafkamock.New(liveWithPlacement(otherPlacement), nil)
+	tp := baseTopic("DetectOnly")
+
+	st, err := ReconcileTopic(context.Background(), tp, placementReconcileCluster(declaredPlacement), k, nil, stubResolver{}, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("DetectOnly drift is terminal, want nil error, got: %v", err)
+	}
+	if got := k.Calls(); len(got) != 0 {
+		t.Fatalf("DetectOnly mutated the cluster: %v", got)
+	}
+	if st.Phase != v1alpha1.PhaseDrifted || st.Drift == nil || !st.Drift.Detected {
+		t.Fatalf("phase = %q drift = %+v, want Drifted with drift detected", st.Phase, st.Drift)
+	}
+}
+
+func TestReconcileTopicDeclaredConstraintIsSetOnANewTopic(t *testing.T) {
+	k := kafkamock.New(nil, nil)
+	tp := baseTopic("Enforce")
+
+	if _, err := ReconcileTopic(context.Background(), tp, placementReconcileCluster(declaredPlacement), k, nil, stubResolver{}, nil, nil, nil, nil); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if got := k.Calls(); len(got) != 1 || got[0] != "CreateTopic payments.orders" {
+		t.Fatalf("calls = %v, want [CreateTopic payments.orders]", got)
+	}
+	live, _ := k.GetTopic(context.Background(), "payments.orders")
+	if live.Config[placementConfigKey] != declaredPlacement {
+		t.Fatalf("created with constraint %q, want the declared one", live.Config[placementConfigKey])
+	}
+}
+
+func TestReconcileTopicBrokerDefaultClusterIgnoresABrokerStampedConstraint(t *testing.T) {
+	k := kafkamock.New(liveWithPlacement(otherPlacement), nil)
+	tp := baseTopic("Enforce")
+
+	st, err := ReconcileTopic(context.Background(), tp, placementReconcileCluster(v1alpha1.ReplicaPlacementBrokerDefault), k, nil, stubResolver{}, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := k.Calls(); len(got) != 0 {
+		t.Fatalf("a broker-stamped constraint is not drift: calls = %v", got)
+	}
+	if st.Phase != v1alpha1.PhaseReady || (st.Drift != nil && st.Drift.Detected) {
+		t.Fatalf("phase = %q drift = %+v, want Ready without drift", st.Phase, st.Drift)
+	}
+}
+
+// A topic that both changes its placement constraint and grows has the
+// constraint changed first, so the new partitions are created under it.
+func TestReconcileTopicChangesPlacementBeforeAddingPartitions(t *testing.T) {
+	live := liveWithPlacement(otherPlacement)
+	live[0].Partitions = 1
+	k := kafkamock.New(live, nil)
+	tp := baseTopic("Enforce")
+	tp.Annotations = map[string]string{"gitops.monedula.dev/allow-destructive": "true"}
+
+	if _, err := ReconcileTopic(context.Background(), tp, placementReconcileCluster(declaredPlacement), k, nil, stubResolver{}, nil, nil, nil, nil); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	got := k.Calls()
+	if len(got) != 2 || got[0] != "UpdateTopicConfig payments.orders" || got[1] != "CreatePartitions payments.orders 3" {
+		t.Fatalf("calls = %v, want the config update then CreatePartitions", got)
+	}
+}

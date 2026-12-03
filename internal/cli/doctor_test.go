@@ -500,3 +500,13 @@ func TestDoctorReplicaPlacementSkippedWhenNotDeclared(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, "SKIP replica-placement: not declared")
 }
+
+func TestDoctorChecksADeclaredPlacementConstraintEndToEnd(t *testing.T) {
+	path := writeDoctorRacksCluster(t, `  defaults:
+    replicaPlacement:
+      constraints: '{"version":1,"replicas":[{"count":1,"constraints":{"rack":"dc1"}}]}'
+`)
+	out, _ := run(t, "doctor", "--cluster-config-file", path)
+	require.NotContains(t, out, "SKIP replica-placement")
+	require.Regexp(t, `(PASS|FAIL) replica-placement:`, out)
+}
