@@ -689,3 +689,37 @@ func TestApplyExecutesPlacementChangeWithDestructive(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, op.To, st.Config[op.Field])
 }
+
+func TestApplyPlacementChangeRunsBeforePartitionIncrease(t *testing.T) {
+	client := mock.New([]kafka.TopicState{{Name: "t", Partitions: 3}}, nil)
+	place := operations.New(operations.UpdateReplicaPlacement)
+	place.Target, place.Field, place.To = "t", "confluent.placement.constraints", `{"version":1,"replicas":[{"count":1}]}`
+	grow := operations.New(operations.IncreasePartitions)
+	grow.Target, grow.Partitions = "t", 6
+
+	// The order diff.Compute emits: the placement change first.
+	res := Apply(context.Background(), Clients{Kafka: client}, []operations.Operation{place, grow}, Approvals{Destructive: true})
+
+	require.Equal(t, Succeeded, res.Results[0].Status)
+	require.Equal(t, Succeeded, res.Results[1].Status)
+	calls := client.Calls()
+	require.Len(t, calls, 2)
+	require.Contains(t, calls[0], "UpdateTopicConfig t")
+	require.Equal(t, "CreatePartitions t 6", calls[1])
+}
+
+// Both actions sit behind the same approval, so one cannot run without the
+// other: with no approval neither reaches the cluster.
+func TestApplyPlacementChangeAndPartitionIncreaseShareOneGate(t *testing.T) {
+	client := mock.New([]kafka.TopicState{{Name: "t", Partitions: 3}}, nil)
+	place := operations.New(operations.UpdateReplicaPlacement)
+	place.Target, place.Field, place.To = "t", "confluent.placement.constraints", `{"version":1,"replicas":[{"count":1}]}`
+	grow := operations.New(operations.IncreasePartitions)
+	grow.Target, grow.Partitions = "t", 6
+
+	res := Apply(context.Background(), Clients{Kafka: client}, []operations.Operation{place, grow}, Approvals{})
+
+	require.Equal(t, Blocked, res.Results[0].Status)
+	require.Equal(t, Blocked, res.Results[1].Status)
+	require.Empty(t, client.Calls())
+}

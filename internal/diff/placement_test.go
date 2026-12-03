@@ -94,3 +94,22 @@ func TestFilterTopicOpsDropsPlacementChangeOfGuardedTopic(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, "free", got[0].Target)
 }
+
+func TestPlacementChangeComesBeforePartitionIncreaseOfTheSameTopic(t *testing.T) {
+	d := Desired{Topics: []DesiredTopic{
+		{Name: "a", Partitions: 6, Config: map[string]string{placementKey: placementOther}},
+		{Name: "b", Partitions: 6, Config: map[string]string{placementKey: placementOther}},
+	}}
+	l := Live{Topics: []kafka.TopicState{
+		{Name: "a", Partitions: 3, Config: map[string]string{placementKey: placementLive}},
+		{Name: "b", Partitions: 3, Config: map[string]string{placementKey: placementLive}},
+	}}
+	var got []string
+	for _, op := range Compute(d, l) {
+		got = append(got, string(op.Action)+" "+op.Target)
+	}
+	require.Equal(t, []string{
+		"UpdateReplicaPlacement a", "UpdateReplicaPlacement b",
+		"IncreasePartitions a", "IncreasePartitions b",
+	}, got)
+}

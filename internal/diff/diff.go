@@ -292,8 +292,8 @@ func Compute(desired Desired, live Live) []operations.Operation {
 	// subjects (which share an empty Target/Field tie under the topic/ACL keys when
 	// Target==Subject) order stably regardless of input order.
 	sort.SliceStable(ops, func(i, j int) bool {
-		if ops[i].Action != ops[j].Action {
-			return ops[i].Action < ops[j].Action
+		if ki, kj := sortAction(ops[i].Action), sortAction(ops[j].Action); ki != kj {
+			return ki < kj
 		}
 		if ops[i].Target != ops[j].Target {
 			return ops[i].Target < ops[j].Target
@@ -304,6 +304,17 @@ func Compute(desired Desired, live Live) []operations.Operation {
 		return ops[i].Subject < ops[j].Subject
 	})
 	return ops
+}
+
+// sortAction is the action name the final ordering compares. A placement
+// change sorts directly before the partition increases, so a topic that both
+// changes its placement constraint and grows has the constraint in place when
+// the new partitions are created.
+func sortAction(a operations.Action) string {
+	if a == operations.UpdateReplicaPlacement {
+		return string(operations.IncreasePartitions)[:len(operations.IncreasePartitions)-1]
+	}
+	return string(a)
 }
 
 // guardedTopics returns, for every declared KafkaTopic that must not be
