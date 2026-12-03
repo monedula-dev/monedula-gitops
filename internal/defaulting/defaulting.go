@@ -2,11 +2,10 @@
 // (validation, compilation) never has to special-case omitted fields.
 package defaulting
 
-import "github.com/monedula-dev/monedula-gitops/internal/api/v1alpha1"
-
-// placementConstraintsKey is the Confluent topic config that drives replica
-// placement; it is mutually exclusive with an explicit replication factor.
-const placementConstraintsKey = "confluent.placement.constraints"
+import (
+	"github.com/monedula-dev/monedula-gitops/internal/api/v1alpha1"
+	"github.com/monedula-dev/monedula-gitops/internal/placement"
+)
 
 // Topic applies defaults to a KafkaTopic. clusterDefaults may be nil.
 func Topic(tp *v1alpha1.KafkaTopic, clusterDefaults *v1alpha1.ClusterDefaults) {
@@ -33,13 +32,22 @@ func Topic(tp *v1alpha1.KafkaTopic, clusterDefaults *v1alpha1.ClusterDefaults) {
 	// constraint the topic manifest cannot show). Replication factor is mutually
 	// exclusive with placement constraints, so such a topic must keep RF unset;
 	// an omitted RF is sent to Kafka as -1, "use the broker default / placement".
-	_, hasPlacement := tp.Spec.Config[placementConstraintsKey]
+	_, hasPlacement := tp.Spec.Config[placement.ConfigKey]
 	if tp.Spec.ReplicationFactor == nil && !hasPlacement && !clusterDefaults.HasReplicaPlacement() &&
 		clusterDefaults != nil && clusterDefaults.ReplicationFactor != nil {
 		// Allocate a new int and take its address; never alias the cluster's
 		// pointer, otherwise mutating one topic could affect another.
 		rf := *clusterDefaults.ReplicationFactor
 		tp.Spec.ReplicationFactor = &rf
+	}
+	// The cluster's declared placement constraint, for a topic that sets none.
+	if c := clusterDefaults.DeclaredConstraint(); c != "" {
+		if _, own := tp.Spec.Config[placement.ConfigKey]; !own {
+			if tp.Spec.Config == nil {
+				tp.Spec.Config = map[string]string{}
+			}
+			tp.Spec.Config[placement.ConfigKey] = c
+		}
 	}
 }
 

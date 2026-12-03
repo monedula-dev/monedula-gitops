@@ -2,6 +2,7 @@ package importer
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -12,19 +13,13 @@ import (
 	"github.com/monedula-dev/monedula-gitops/internal/kafka"
 	"github.com/monedula-dev/monedula-gitops/internal/mds"
 	"github.com/monedula-dev/monedula-gitops/internal/mirror"
+	"github.com/monedula-dev/monedula-gitops/internal/placement"
 	"github.com/monedula-dev/monedula-gitops/internal/rbac"
 	"github.com/monedula-dev/monedula-gitops/internal/schemaregistry"
 	"github.com/monedula-dev/monedula-gitops/internal/schemaregistry/recordname"
 )
 
 const importedFromAnnotation = "gitops.monedula.dev/imported-from-cluster"
-
-// placementConstraintsKey is the Confluent topic config that drives replica
-// placement. It mirrors the consts of the same name in internal/validation and
-// internal/defaulting: validation rejects manifests that set both
-// spec.replicationFactor and this config, so the importer must omit the RF
-// whenever the live config carries the constraint.
-const placementConstraintsKey = "confluent.placement.constraints"
 
 // Result is the output of Build: reconstructed topic and access-policy manifests
 // plus any warnings about lossy reconstruction decisions.
@@ -172,6 +167,12 @@ type BuildOptions struct {
 	// imported KafkaTopic and KafkaMirrorTopic, because validation rejects it
 	// on such a cluster.
 	ClusterReplicaPlacement bool
+	// ClusterPlacementConstraint is the placement constraint the target
+	// KafkaCluster declares as JSON, or "" when it declares none or leaves it
+	// to the brokers (BrokerDefault). A topic whose live constraint means the
+	// same is imported without it, as the cluster default supplies it; any
+	// other constraint is kept as it is.
+	ClusterPlacementConstraint string
 }
 
 // Build converts a snapshot into manifests stamped with clusterName as
@@ -249,13 +250,30 @@ func Build(snap Snapshot, clusterName string, accessBackends []string, mdsCfg *v
 		// constraint determines replication), so emitting both would generate a
 		// manifest the tool itself rejects. The same applies when the cluster
 		// declares defaults.replicaPlacement (broker-level constraint).
-		_, hasPlacement := ts.Config[placementConstraintsKey]
+		_, hasPlacement := ts.Config[placement.ConfigKey]
 		if ts.ReplicationFactor > 0 && !hasPlacement && !opt.ClusterReplicaPlacement {
 			rf := ts.ReplicationFactor
 			tp.Spec.ReplicationFactor = &rf
 		}
-		if len(ts.Config) > 0 {
-			tp.Spec.Config = ts.Config
+		cfg := ts.Config
+		if opt.ClusterPlacementConstraint != "" {
+			live, ok := cfg[placement.ConfigKey]
+			switch {
+			case !ok:
+				warnings = append(warnings, fmt.Sprintf(
+					"topic %q has no placement constraint on the cluster; applying the manifests will set the cluster's declared one (needs --allow-destructive)", ts.Name))
+			case placement.Equal(live, opt.ClusterPlacementConstraint):
+				cfg = maps.Clone(cfg)
+				delete(cfg, placement.ConfigKey)
+			default:
+				if _, err := placement.Parse(live); err != nil {
+					warnings = append(warnings, fmt.Sprintf(
+						"topic %q has a placement constraint that cannot be read (%v); it is kept as it is and the manifest will not validate until it is corrected", ts.Name, err))
+				}
+			}
+		}
+		if len(cfg) > 0 {
+			tp.Spec.Config = cfg
 		}
 		topics = append(topics, tp)
 		topicByName[ts.Name] = tp

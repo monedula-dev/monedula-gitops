@@ -10,11 +10,12 @@ import (
 	"sort"
 
 	"github.com/monedula-dev/monedula-gitops/internal/kafka"
+	"github.com/monedula-dev/monedula-gitops/internal/placement"
 )
 
 // ConstraintKey is the topic config holding the placement constraint. The
 // broker stamps the broker-level default onto every topic created under it.
-const ConstraintKey = "confluent.placement.constraints"
+const ConstraintKey = placement.ConfigKey
 
 // Reasons a topic is left alone.
 const (

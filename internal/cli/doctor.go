@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -17,6 +19,7 @@ import (
 	"github.com/monedula-dev/monedula-gitops/internal/mds"
 	"github.com/monedula-dev/monedula-gitops/internal/mirror"
 	"github.com/monedula-dev/monedula-gitops/internal/pipeline"
+	"github.com/monedula-dev/monedula-gitops/internal/placement"
 )
 
 // doctorFlags holds the flags for `doctor`. Like import, doctor takes no -f
@@ -166,6 +169,12 @@ func runDoctor(cmd *cobra.Command, f *doctorFlags) error {
 	{
 		status, msg := doctorLeaderDistribution(ctx, cl.Spec.Defaults.LeaderDistributionRacks(), client)
 		add("leader-distribution", status, msg)
+	}
+
+	// replica-placement: only when the cluster declares the constraint itself.
+	{
+		status, msg := doctorReplicaPlacement(ctx, cl.Spec.Defaults.DeclaredConstraint(), client)
+		add("replica-placement", status, msg)
 	}
 
 	// mds: only probed when authorization.mds is configured; skipped (not
@@ -422,4 +431,55 @@ func doctorLeaderDistribution(ctx context.Context, racks []string, client kafka.
 		return doctorFail, "the principal is not authorized for Alter on the cluster; replica reordering and leader election will be rejected. Grant the ACL Alter on the cluster resource (kafka-cluster), or with Confluent RBAC a role that includes Alter on the cluster"
 	}
 	return doctorPass, fmt.Sprintf("%d rack(s) have brokers; Alter on the cluster is authorized", len(racks))
+}
+
+// doctorReplicaPlacement checks that the brokers can hold the placement
+// constraint the cluster declares: every rack it names has as many registered
+// brokers as replicas plus observers asked of it, and the cluster has as many
+// brokers in all as one partition occupies (the only check that covers groups
+// without a rack).
+func doctorReplicaPlacement(ctx context.Context, declared string, client kafka.AdminClient) (status, msg string) {
+	if declared == "" {
+		return doctorSkip, "not declared"
+	}
+	c, err := placement.Parse(declared)
+	if err != nil {
+		return doctorFail, fmt.Sprintf("the declared placement constraint is not valid: %v", err)
+	}
+	if client == nil {
+		return doctorFail, "not run: Kafka client unavailable"
+	}
+	pa, ok := client.(kafka.PartitionAdmin)
+	if !ok {
+		return doctorWarn, "not supported by this Kafka client; the racks could not be checked"
+	}
+	brokerRacks, err := pa.BrokerRacks(ctx)
+	if err != nil {
+		return doctorWarn, fmt.Sprintf("the broker racks could not be read: %v", err)
+	}
+	have := map[string]int{}
+	for _, r := range brokerRacks {
+		have[r]++
+	}
+	need := c.BrokersNeeded()
+	racks := slices.Sorted(maps.Keys(need))
+	var short, okMsgs []string
+	for _, r := range racks {
+		if have[r] < need[r] {
+			short = append(short, fmt.Sprintf("rack %q has %d registered broker(s), %d needed (replicas and observers)", r, have[r], need[r]))
+		} else {
+			okMsgs = append(okMsgs, fmt.Sprintf("%s: %d broker(s), %d needed", r, have[r], need[r]))
+		}
+	}
+	total, totalNeeded := len(brokerRacks), c.TotalBrokersNeeded()
+	if total < totalNeeded {
+		short = append(short, fmt.Sprintf("the cluster has %d registered broker(s) in all, %d needed (replicas and observers)", total, totalNeeded))
+	}
+	if len(short) > 0 {
+		return doctorFail, strings.Join(short, "; ")
+	}
+	if c.AnyRack() {
+		okMsgs = append(okMsgs, fmt.Sprintf("%d broker(s), %d needed", total, totalNeeded))
+	}
+	return doctorPass, strings.Join(okMsgs, "; ")
 }

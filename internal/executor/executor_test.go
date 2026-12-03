@@ -657,3 +657,69 @@ func TestApplyReportsLeaderSkewWithoutExecuting(t *testing.T) {
 	require.True(t, res.OK())
 	require.Empty(t, k.Calls())
 }
+
+func placementOp() operations.Operation {
+	op := operations.New(operations.UpdateReplicaPlacement)
+	op.Target = "t"
+	op.Field = "confluent.placement.constraints"
+	op.From = ""
+	op.To = `{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}}]}`
+	return op
+}
+
+func TestApplyBlocksPlacementChangeWithoutDestructive(t *testing.T) {
+	client := mock.New([]kafka.TopicState{{Name: "t", Partitions: 3, Config: map[string]string{}}}, nil)
+	res := Apply(context.Background(), Clients{Kafka: client}, []operations.Operation{placementOp()}, Approvals{})
+
+	require.Len(t, res.Results, 1)
+	require.Equal(t, Blocked, res.Results[0].Status)
+	require.Empty(t, client.Calls(), "a blocked placement change sends nothing")
+	require.False(t, res.OK())
+}
+
+func TestApplyExecutesPlacementChangeWithDestructive(t *testing.T) {
+	client := mock.New([]kafka.TopicState{{Name: "t", Partitions: 3, Config: map[string]string{}}}, nil)
+	op := placementOp()
+	res := Apply(context.Background(), Clients{Kafka: client}, []operations.Operation{op}, Approvals{Destructive: true})
+
+	require.Len(t, res.Results, 1)
+	require.Equal(t, Succeeded, res.Results[0].Status)
+	require.Equal(t, []string{"UpdateTopicConfig t"}, client.Calls())
+	st, err := client.GetTopic(context.Background(), "t")
+	require.NoError(t, err)
+	require.Equal(t, op.To, st.Config[op.Field])
+}
+
+func TestApplyPlacementChangeRunsBeforePartitionIncrease(t *testing.T) {
+	client := mock.New([]kafka.TopicState{{Name: "t", Partitions: 3}}, nil)
+	place := operations.New(operations.UpdateReplicaPlacement)
+	place.Target, place.Field, place.To = "t", "confluent.placement.constraints", `{"version":1,"replicas":[{"count":1}]}`
+	grow := operations.New(operations.IncreasePartitions)
+	grow.Target, grow.Partitions = "t", 6
+
+	// The order diff.Compute emits: the placement change first.
+	res := Apply(context.Background(), Clients{Kafka: client}, []operations.Operation{place, grow}, Approvals{Destructive: true})
+
+	require.Equal(t, Succeeded, res.Results[0].Status)
+	require.Equal(t, Succeeded, res.Results[1].Status)
+	calls := client.Calls()
+	require.Len(t, calls, 2)
+	require.Contains(t, calls[0], "UpdateTopicConfig t")
+	require.Equal(t, "CreatePartitions t 6", calls[1])
+}
+
+// Both actions sit behind the same approval, so one cannot run without the
+// other: with no approval neither reaches the cluster.
+func TestApplyPlacementChangeAndPartitionIncreaseShareOneGate(t *testing.T) {
+	client := mock.New([]kafka.TopicState{{Name: "t", Partitions: 3}}, nil)
+	place := operations.New(operations.UpdateReplicaPlacement)
+	place.Target, place.Field, place.To = "t", "confluent.placement.constraints", `{"version":1,"replicas":[{"count":1}]}`
+	grow := operations.New(operations.IncreasePartitions)
+	grow.Target, grow.Partitions = "t", 6
+
+	res := Apply(context.Background(), Clients{Kafka: client}, []operations.Operation{place, grow}, Approvals{})
+
+	require.Equal(t, Blocked, res.Results[0].Status)
+	require.Equal(t, Blocked, res.Results[1].Status)
+	require.Empty(t, client.Calls())
+}

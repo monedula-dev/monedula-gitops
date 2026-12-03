@@ -6,6 +6,30 @@
 # defaults.replicationFactor is not allowed here, and topics and mirror topics
 # that reference this cluster must omit spec.replicationFactor.
 #
+# Instead of BrokerDefault, constraints may hold the Confluent placement
+# constraint itself as JSON (see the commented example under constraints). The
+# tool then sets it on every topic of the cluster, and `doctor` checks that the
+# racks it names have enough brokers.
+#
+# Good to know about a declared constraint:
+# - Changing it on a topic that exists needs --allow-destructive (in the
+#   operator, the allow-destructive approval on the KafkaTopic, which also
+#   approves partition increases). No replicas move: existing partitions keep
+#   their layout, new partitions follow the constraint, and verify does not
+#   report the difference. Moving replicas is left to Confluent's tools.
+# - A constraint change and a partition increase in one apply run in that
+#   order, so the new partitions follow the new constraint.
+# - While a change waits for approval, the operator does not correct that
+#   topic's leader distribution. Changing the declared constraint therefore
+#   pauses it for every existing topic until each one is approved.
+# - Removing the constraint, or going back to BrokerDefault, leaves it on the
+#   topics that already have it.
+# - The API server checks only the length of the value. `validate` checks the
+#   constraint; in the operator a constraint that cannot be used shows as
+#   ValidationFailed on each KafkaTopic of the cluster.
+# - `import cluster` warns about a topic that has no constraint on the cluster:
+#   applying its manifest would set the declared one.
+#
 # leaderDistribution is optional. With it, `apply` spreads the preferred leaders
 # of each topic it created or added partitions to across the listed racks, and
 # runs a preferred-leader election. The operator does the same continuously for
@@ -27,6 +51,11 @@ spec:
   defaults:
     replicaPlacement:
       constraints: BrokerDefault
+      # Or declare the constraint itself. It is then set on every topic of the
+      # cluster that does not set its own confluent.placement.constraints;
+      # changing it on an existing topic needs --allow-destructive and moves
+      # no replicas.
+      # constraints: '{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":2,"constraints":{"rack":"dc2"}}]}'
       # Optional: spread each topic's preferred leaders over these racks. Names
       # are broker.rack values; at least two, all distinct.
       leaderDistribution:

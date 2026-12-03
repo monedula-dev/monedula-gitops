@@ -1,0 +1,17 @@
+# KafkaCluster CR for scenario 31: the multi-rack profile, but the cluster
+# declares a placement constraint of its own (two replicas in each rack)
+# instead of leaving it to the brokers.
+#
+# Security model (DEV ONLY): PLAINTEXT, no authentication. No environment
+# variables required.
+apiVersion: gitops.monedula.dev/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: racked
+spec:
+  bootstrapServers: localhost:39091
+  defaults:
+    replicaPlacement:
+      constraints: '{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":2,"constraints":{"rack":"dc2"}}]}'
+      leaderDistribution:
+        racks: [dc1, dc2]

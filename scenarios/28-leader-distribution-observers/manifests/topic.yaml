@@ -9,8 +9,3 @@ spec:
   config:
     # One in-sync replica and one observer per rack.
     confluent.placement.constraints: '{"version":2,"replicas":[{"count":1,"constraints":{"rack":"dc1"}},{"count":1,"constraints":{"rack":"dc2"}}],"observers":[{"count":1,"constraints":{"rack":"dc1"}},{"count":1,"constraints":{"rack":"dc2"}}],"observerPromotionPolicy":"under-min-isr"}'
-  drift:
-    # The broker returns the constraint re-serialized (different key order),
-    # which is not drift.
-    ignoreFields:
-      - config.confluent.placement.constraints

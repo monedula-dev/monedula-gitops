@@ -1,0 +1,65 @@
+steps:
+  # Created outside the tool: it carries the brokers' default constraint (1+1).
+  - run: exec
+    exec:
+      service: dc1-1
+      command: ["kafka-topics", "--bootstrap-server", "localhost:9092", "--create", "--topic", "preexisting", "--partitions", "4"]
+    expect: { exitCode: 0 }
+  # The brokers of this profile run without an authorizer, so doctor's
+  # acl-read check fails (SECURITY_DISABLED) and doctor exits 2. What matters
+  # here is that the replica-placement check passes.
+  - run: doctor
+    expect:
+      exitCode: 2
+      outputContains: ["PASS replica-placement: dc1: 2 broker(s), 2 needed; dc2: 2 broker(s), 2 needed"]
+  # placed does not exist; preexisting has another constraint than declared.
+  - run: diff
+    expect:
+      exitCode: 0
+      outputContains:
+        - "CreateTopic"
+        - "UpdateReplicaPlacement"
+        - "preexisting"
+  # Without approval: placed is created with the declared 2+2, preexisting is blocked.
+  - run: apply
+    expect:
+      exitCode: 3
+      outputContains: ["placed"]
+  - run: exec
+    exec:
+      service: dc1-1
+      command: ["kafka-topics", "--bootstrap-server", "localhost:9092", "--describe", "--topic", "placed"]
+    expect:
+      exitCode: 0
+      outputContains: ["ReplicationFactor: 4"]
+  - run: apply
+    flags: ["--allow-destructive"]
+    expect: { exitCode: 0 }
+  # The constraint changed; the replicas did not.
+  - run: exec
+    exec:
+      service: dc1-1
+      command: ["kafka-topics", "--bootstrap-server", "localhost:9092", "--describe", "--topic", "preexisting"]
+    expect:
+      exitCode: 0
+      outputContains:
+        - "ReplicationFactor: 2"
+        - '"count":2'
+  # In sync now, although the broker returns the constraint in its own form.
+  - run: verify
+    expect: { exitCode: 0 }
+  # A topic's own constraint follows the same rule.
+  - run: apply
+    manifests: manifests-own
+    expect: { exitCode: 3 }
+  - run: apply
+    manifests: manifests-own
+    flags: ["--allow-destructive"]
+    expect: { exitCode: 0 }
+  - run: verify
+    manifests: manifests-own
+    expect: { exitCode: 0 }
+liveState:
+  topics:
+    - name: placed
+    - name: preexisting

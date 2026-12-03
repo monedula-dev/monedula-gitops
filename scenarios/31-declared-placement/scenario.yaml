@@ -1,0 +1,5 @@
+title: A declared placement constraint is set on new topics and changed only with approval
+modes: [cli]
+cluster: multi-rack
+summary: The cluster file declares the placement constraint instead of leaving it to the brokers. `apply` creates a new topic with it (four replicas, two per rack) and blocks the change of a topic that has another constraint until `--allow-destructive` is given; the replicas of that topic stay where they are, and `verify` is clean although the broker returns the constraint in its own form. A topic's own constraint follows the same rule.
+requires: [replica-placement]

@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/monedula-dev/monedula-gitops/internal/kafka"
 	kafkamock "github.com/monedula-dev/monedula-gitops/internal/kafka/mock"
 )
 
@@ -178,7 +179,7 @@ func TestDoctorJSONOutput(t *testing.T) {
 	for _, c := range doc.Checks {
 		names = append(names, c.Name)
 	}
-	require.Equal(t, []string{"config", "kafka-connect", "kafka-admin", "acl-read", "leader-distribution", "mds", "schema-registry", "rest"}, names)
+	require.Equal(t, []string{"config", "kafka-connect", "kafka-admin", "acl-read", "leader-distribution", "replica-placement", "mds", "schema-registry", "rest"}, names)
 }
 
 func TestDoctorJSONOutputUnhealthy(t *testing.T) {
@@ -408,4 +409,104 @@ func TestDoctorLeaderCheck(t *testing.T) {
 		status, _ = doctorLeaderDistribution(ctx, racks, nil)
 		require.Equal(t, doctorFail, status)
 	})
+}
+
+func TestDoctorReplicaPlacementCheck(t *testing.T) {
+	ctx := context.Background()
+	withRacks := func(m map[int32]string) *kafkamock.Client {
+		k := kafkamock.New(nil, nil)
+		k.SetBrokerRacks(m)
+		return k
+	}
+	twoAndTwo := `{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":2,"constraints":{"rack":"dc2"}}]}`
+
+	t.Run("not declared is skipped", func(t *testing.T) {
+		status, msg := doctorReplicaPlacement(ctx, "", withRacks(nil))
+		require.Equal(t, doctorSkip, status)
+		require.Equal(t, "not declared", msg)
+	})
+	t.Run("enough brokers in every rack passes", func(t *testing.T) {
+		status, msg := doctorReplicaPlacement(ctx, twoAndTwo, withRacks(map[int32]string{1: "dc1", 2: "dc1", 4: "dc2", 5: "dc2"}))
+		require.Equal(t, doctorPass, status)
+		require.Equal(t, "dc1: 2 broker(s), 2 needed; dc2: 2 broker(s), 2 needed", msg)
+	})
+	t.Run("a rack with too few brokers fails and names it", func(t *testing.T) {
+		status, msg := doctorReplicaPlacement(ctx, twoAndTwo, withRacks(map[int32]string{1: "dc1", 4: "dc2", 5: "dc2"}))
+		require.Equal(t, doctorFail, status)
+		require.Contains(t, msg, `rack "dc1"`)
+		require.Contains(t, msg, "1 registered broker(s)")
+		require.Contains(t, msg, "2 needed")
+		require.NotContains(t, msg, `"dc2"`)
+	})
+	t.Run("a rack without brokers fails", func(t *testing.T) {
+		c := `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"dc9"}}]}`
+		status, msg := doctorReplicaPlacement(ctx, c, withRacks(map[int32]string{1: "dc1"}))
+		require.Equal(t, doctorFail, status)
+		require.Contains(t, msg, `rack "dc9"`)
+		require.Contains(t, msg, "0 registered broker(s)")
+	})
+	t.Run("observers count towards the rack", func(t *testing.T) {
+		c := `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"dc1"}}],"observers":[{"count":2,"constraints":{"rack":"dc2"}}]}`
+		status, msg := doctorReplicaPlacement(ctx, c, withRacks(map[int32]string{1: "dc1", 4: "dc2"}))
+		require.Equal(t, doctorFail, status)
+		require.Contains(t, msg, `rack "dc2"`)
+		require.Contains(t, msg, "1 registered broker(s)")
+		require.Contains(t, msg, "2 needed")
+	})
+	t.Run("a failed racks read warns and says why", func(t *testing.T) {
+		k := withRacks(map[int32]string{1: "dc1"})
+		k.FailOn("BrokerRacks", "", errors.New("REQUEST_TIMED_OUT"))
+		status, msg := doctorReplicaPlacement(ctx, twoAndTwo, k)
+		require.Equal(t, doctorWarn, status)
+		require.Contains(t, msg, "REQUEST_TIMED_OUT")
+	})
+	t.Run("a client without partition admin warns", func(t *testing.T) {
+		status, _ := doctorReplicaPlacement(ctx, twoAndTwo, struct{ kafka.AdminClient }{})
+		require.Equal(t, doctorWarn, status)
+	})
+	t.Run("an unparsable constraint fails", func(t *testing.T) {
+		status, msg := doctorReplicaPlacement(ctx, `{"version":1}`, withRacks(map[int32]string{1: "dc1"}))
+		require.Equal(t, doctorFail, status)
+		require.Contains(t, msg, "replica")
+	})
+	t.Run("no client fails", func(t *testing.T) {
+		status, _ := doctorReplicaPlacement(ctx, twoAndTwo, nil)
+		require.Equal(t, doctorFail, status)
+	})
+	t.Run("a rack-less group of 3 on 2 brokers fails on the total", func(t *testing.T) {
+		c := `{"version":1,"replicas":[{"count":3}]}`
+		status, msg := doctorReplicaPlacement(ctx, c, withRacks(map[int32]string{1: "dc1", 2: "dc2"}))
+		require.Equal(t, doctorFail, status)
+		require.Contains(t, msg, "2 registered broker(s) in all")
+		require.Contains(t, msg, "3 needed")
+	})
+	t.Run("a rack-less group of 3 on 4 brokers passes", func(t *testing.T) {
+		c := `{"version":1,"replicas":[{"count":3}]}`
+		status, msg := doctorReplicaPlacement(ctx, c, withRacks(map[int32]string{1: "dc1", 2: "dc1", 3: "dc2", 4: "dc2"}))
+		require.Equal(t, doctorPass, status)
+		require.Contains(t, msg, "4 broker(s), 3 needed")
+	})
+	t.Run("a rack and a total shortfall are both reported", func(t *testing.T) {
+		status, msg := doctorReplicaPlacement(ctx, twoAndTwo, withRacks(map[int32]string{1: "dc1"}))
+		require.Equal(t, doctorFail, status)
+		require.Contains(t, msg, `rack "dc1"`)
+		require.Contains(t, msg, `rack "dc2"`)
+		require.Contains(t, msg, "1 registered broker(s) in all")
+	})
+}
+
+func TestDoctorReplicaPlacementSkippedWhenNotDeclared(t *testing.T) {
+	out, err := run(t, "doctor", "--cluster-config-file", "testdata/clusters/dev.yaml")
+	require.NoError(t, err)
+	require.Contains(t, out, "SKIP replica-placement: not declared")
+}
+
+func TestDoctorChecksADeclaredPlacementConstraintEndToEnd(t *testing.T) {
+	path := writeDoctorRacksCluster(t, `  defaults:
+    replicaPlacement:
+      constraints: '{"version":1,"replicas":[{"count":1,"constraints":{"rack":"dc1"}}]}'
+`)
+	out, _ := run(t, "doctor", "--cluster-config-file", path)
+	require.NotContains(t, out, "SKIP replica-placement")
+	require.Regexp(t, `(PASS|FAIL) replica-placement:`, out)
 }

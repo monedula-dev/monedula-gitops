@@ -16,11 +16,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change; `--topic` (repeatable) limits the run. Topics with a reassignment in
   flight are deferred, and topics that opted out, are not in `Enforce` mode or
   do not qualify are skipped. The command exits 2 when a topic fails.
+- `defaults.replicaPlacement.constraints` accepts a Confluent placement
+  constraint as JSON, next to `BrokerDefault`. The constraint is set as
+  `confluent.placement.constraints` on every topic of the cluster that does
+  not set its own, so new topics are created with it. As with `BrokerDefault`,
+  no replication factor is sent to such a cluster. Removing the constraint, or
+  going back to `BrokerDefault`, leaves it on topics that already have it. The
+  CRD checks only the length of the value; the constraint itself is checked by
+  `validate`, and in the operator it shows as `ValidationFailed` on the
+  cluster's topics.
+- `doctor` check `replica-placement`: every rack of the declared constraint
+  has enough brokers, and the cluster has enough brokers in all.
+- `import cluster` leaves a topic's placement constraint out of its manifest
+  when it equals the cluster's declared one, and warns about a topic that has
+  no placement constraint (applying the manifests would set the declared one,
+  which needs `--allow-destructive`) and about a kept constraint that cannot be
+  read.
 
 ### Changed
 
 - The `LeaderDistributionSkewed` finding now names `rebalance-leaders` as the
   way to correct a skewed topic from the CLI.
+- A change to an existing topic's placement constraint is now its own
+  operation, `UpdateReplicaPlacement`, and needs `--allow-destructive` (in the
+  operator, the allow-destructive approval). This also applies to a topic's
+  own `confluent.placement.constraints` in `spec.config`, which used to be an
+  ordinary config update. The change sets the constraint only: existing
+  partitions keep their replicas and new partitions follow it, also when the
+  same apply adds partitions. `verify` does not report partitions that still
+  have the old layout. While the change waits for approval, the operator does
+  not correct the topic's leader distribution.
+- Placement constraints are compared by meaning, so the form in which the
+  broker returns a constraint no longer shows as drift.
+  `drift.ignoreFields: [config.confluent.placement.constraints]` is no longer
+  needed for that.
+- A topic's own `confluent.placement.constraints` in `spec.config` is now
+  validated offline: a value a broker would reject, such as one without a
+  replica group, is a validation error instead of a failed apply.
 
 ## [1.2.0] - 2026-12-02
 
