@@ -44,20 +44,30 @@ func TestParseAcceptsObserversInVersionOne(t *testing.T) {
 
 func TestParseRejects(t *testing.T) {
 	for name, in := range map[string]string{
-		"not json":               `{"version":1`,
-		"trailing data":          v1Plain + ` {}`,
-		"version 3":              `{"version":3,"replicas":[{"count":1,"constraints":{"rack":"a"}}]}`,
-		"no version":             `{"replicas":[{"count":1,"constraints":{"rack":"a"}}]}`,
-		"no replicas":            `{"version":1,"replicas":[]}`,
-		"zero count":             `{"version":1,"replicas":[{"count":0,"constraints":{"rack":"a"}}]}`,
-		"negative count":         `{"version":1,"replicas":[{"count":-1,"constraints":{"rack":"a"}}]}`,
-		"unknown top key":        `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a"}}],"bogus":1}`,
-		"zero observer count":    `{"version":2,"replicas":[{"count":1,"constraints":{"rack":"a"}}],"observers":[{"count":0,"constraints":{"rack":"b"}}]}`,
-		"promotion policy in v1": `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a"}}],"observerPromotionPolicy":"under-min-isr"}`,
-		"empty":                  ``,
-		"explicitly empty rack":  `{"version":1,"replicas":[{"count":1,"constraints":{"rack":""}}]}`,
-		"non-string constraint":  `{"version":1,"replicas":[{"count":1,"constraints":{"rack":1}}]}`,
-		"rack in two groups":     `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a"}},{"count":1,"constraints":{"rack":"a"}}]}`,
+		"not json":                `{"version":1`,
+		"trailing data":           v1Plain + ` {}`,
+		"version 3":               `{"version":3,"replicas":[{"count":1,"constraints":{"rack":"a"}}]}`,
+		"no version":              `{"replicas":[{"count":1,"constraints":{"rack":"a"}}]}`,
+		"no replicas":             `{"version":1,"replicas":[]}`,
+		"zero count":              `{"version":1,"replicas":[{"count":0,"constraints":{"rack":"a"}}]}`,
+		"negative count":          `{"version":1,"replicas":[{"count":-1,"constraints":{"rack":"a"}}]}`,
+		"unknown top key":         `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a"}}],"bogus":1}`,
+		"zero observer count":     `{"version":2,"replicas":[{"count":1,"constraints":{"rack":"a"}}],"observers":[{"count":0,"constraints":{"rack":"b"}}]}`,
+		"promotion policy in v1":  `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a"}}],"observerPromotionPolicy":"under-min-isr"}`,
+		"empty":                   ``,
+		"explicitly empty rack":   `{"version":1,"replicas":[{"count":1,"constraints":{"rack":""}}]}`,
+		"non-string constraint":   `{"version":1,"replicas":[{"count":1,"constraints":{"rack":1}}]}`,
+		"rack in two groups":      `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a"}},{"count":1,"constraints":{"rack":"a"}}]}`,
+		"top key in other case":   `{"VERSION":1,"Replicas":[{"Count":1,"Constraints":{"rack":"a"}}]}`,
+		"version in other case":   `{"Version":1,"replicas":[{"count":1,"constraints":{"rack":"a"}}]}`,
+		"group key in other case": `{"version":1,"replicas":[{"Count":1,"constraints":{"rack":"a"}}]}`,
+		"constraints other case":  `{"version":1,"replicas":[{"count":1,"Constraints":{"rack":"a"}}]}`,
+		"observer group key case": `{"version":1,"replicas":[{"count":1}],"observers":[{"COUNT":1}]}`,
+		"unknown group key":       `{"version":1,"replicas":[{"count":1,"bogus":true}]}`,
+		"policy case variant":     `{"version":2,"replicas":[{"count":1}],"observerpromotionpolicy":"under-min-isr"}`,
+		"empty policy in v1":      `{"version":1,"replicas":[{"count":1}],"observerPromotionPolicy":""}`,
+		"null policy in v1":       `{"version":1,"replicas":[{"count":1}],"observerPromotionPolicy":null}`,
+		"not an object":           `[]`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse(in)
@@ -143,4 +153,30 @@ func TestAnyRackAndTotals(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, c.AnyRack())
 	assert.Equal(t, 4, c.TotalBrokersNeeded())
+}
+
+func TestParseKeepsAcceptingNullObserversAndAnEmptyPolicyInVersionTwo(t *testing.T) {
+	for name, in := range map[string]string{
+		"null observers":    `{"version":1,"replicas":[{"count":1}],"observers":null}`,
+		"v2 empty policy":   `{"version":2,"replicas":[{"count":1}],"observerPromotionPolicy":""}`,
+		"v2 null policy":    `{"version":2,"replicas":[{"count":1}],"observerPromotionPolicy":null}`,
+		"v2 observers only": `{"version":2,"replicas":[{"count":1}],"observers":[{"count":1}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse(in)
+			assert.NoError(t, err)
+		})
+	}
+}
+
+func TestEqualIsFalseWhenOnlyTheVersionDiffers(t *testing.T) {
+	v1 := `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a"}}]}`
+	v2 := `{"version":2,"replicas":[{"count":1,"constraints":{"rack":"a"}}]}`
+	assert.False(t, Equal(v1, v2))
+}
+
+func TestEqualIsFalseWhenOnlyTheOrderOfObserverGroupsDiffers(t *testing.T) {
+	ab := `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"x"}}],"observers":[{"count":1,"constraints":{"rack":"a"}},{"count":1,"constraints":{"rack":"b"}}]}`
+	ba := `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"x"}}],"observers":[{"count":1,"constraints":{"rack":"b"}},{"count":1,"constraints":{"rack":"a"}}]}`
+	assert.False(t, Equal(ab, ba))
 }

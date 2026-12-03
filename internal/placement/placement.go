@@ -46,8 +46,59 @@ type wire struct {
 	ObserverPromotionPolicy string      `json:"observerPromotionPolicy,omitempty"`
 }
 
+// checkKeys rejects a JSON object key that is not exactly one of allowed.
+// encoding/json would also match a key in another letter case; the broker does
+// not. A value that is not an object is left for the typed decode to report.
+func checkKeys(raw json.RawMessage, where string, allowed ...string) (map[string]json.RawMessage, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, nil //nolint:nilerr // the typed decode reports the wrong type
+	}
+	for k := range m {
+		if !slices.Contains(allowed, k) {
+			return nil, fmt.Errorf("not a placement constraint: unknown key %q in %s", k, where)
+		}
+	}
+	return m, nil
+}
+
+func checkGroupKeys(raw json.RawMessage, field string) error {
+	var list []json.RawMessage
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil //nolint:nilerr // the typed decode reports the wrong type
+	}
+	for i, g := range list {
+		if _, err := checkKeys(g, fmt.Sprintf("%s[%d]", field, i), "count", "constraints"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkWireKeys checks the keys of the constraint and of its groups, and
+// reports whether observerPromotionPolicy is present.
+func checkWireKeys(s string) (policyPresent bool, err error) {
+	top, err := checkKeys(json.RawMessage(s), "the constraint", "version", "replicas", "observers", "observerPromotionPolicy")
+	if err != nil {
+		return false, err
+	}
+	for _, f := range []string{"replicas", "observers"} {
+		if raw, ok := top[f]; ok {
+			if err := checkGroupKeys(raw, f); err != nil {
+				return false, err
+			}
+		}
+	}
+	_, policyPresent = top["observerPromotionPolicy"]
+	return policyPresent, nil
+}
+
 // Parse reads a constraint and checks that it is one the tool understands.
 func Parse(s string) (Constraint, error) {
+	policyPresent, err := checkWireKeys(s)
+	if err != nil {
+		return Constraint{}, err
+	}
 	dec := json.NewDecoder(bytes.NewReader([]byte(s)))
 	dec.DisallowUnknownFields()
 	var w wire
@@ -61,7 +112,6 @@ func Parse(s string) (Constraint, error) {
 		return Constraint{}, errors.New("version must be 1 or 2")
 	}
 	c := Constraint{Version: *w.Version, ObserverPromotionPolicy: w.ObserverPromotionPolicy}
-	var err error
 	if c.Replicas, err = groups("replicas", w.Replicas); err != nil {
 		return Constraint{}, err
 	}
@@ -80,7 +130,7 @@ func Parse(s string) (Constraint, error) {
 	if c.Observers, err = groups("observers", w.Observers); err != nil {
 		return Constraint{}, err
 	}
-	if c.Version == 1 && c.ObserverPromotionPolicy != "" {
+	if c.Version == 1 && policyPresent {
 		return Constraint{}, errors.New("observerPromotionPolicy needs version 2")
 	}
 	return c, nil
