@@ -71,7 +71,7 @@ func TestLeaderFindingsReportOnlyTheSkewedTopic(t *testing.T) {
 	assert.Equal(t, "skewed", op.Target)
 	assert.Contains(t, op.Message, "dc1=2 dc2=0")
 	assert.Contains(t, op.Message, "1 partition(s) to flip")
-	assert.Contains(t, op.Message, "the operator corrects this, while the CLI corrects only topics it creates or grows")
+	assert.Contains(t, op.Message, "run rebalance-leaders to correct it, or let the operator do so")
 	assert.Empty(t, op.Field, "no field/from/to: the human renderer would print a dangling arrow")
 	assert.Empty(t, op.From)
 	assert.Empty(t, op.To)
