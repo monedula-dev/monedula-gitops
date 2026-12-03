@@ -34,6 +34,7 @@ func NewRootCmdWithBuildInfo(b BuildInfo) *cobra.Command {
 	root.AddCommand(newDiffCmd())
 	root.AddCommand(newVerifyCmd())
 	root.AddCommand(newApplyCmd())
+	root.AddCommand(newRebalanceLeadersCmd())
 	root.AddCommand(newImportCmd())
 	root.AddCommand(newDoctorCmd())
 	root.AddCommand(newOperatorCmd())
