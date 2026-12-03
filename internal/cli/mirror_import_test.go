@@ -93,3 +93,37 @@ func TestImportKeepsPlacementConstraintsUnderBrokerDefault(t *testing.T) {
 	require.Equal(t, 2, strings.Count(stdout, "confluent.placement.constraints"), stdout)
 	require.NotContains(t, stdout, "replicationFactor")
 }
+
+// A topic with no constraint of its own on a cluster that declares one is
+// imported without a replication factor, and the import says that applying the
+// manifests will set the declared constraint.
+func TestImportOmitsReplicationFactorAndWarnsOnADeclaredConstraintCluster(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "state.yaml"), []byte(`topics:
+  - name: bare
+    partitions: 3
+    replicationFactor: 3
+acls: []
+`), 0o644))
+	cluster := `apiVersion: gitops.monedula.dev/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: placed
+  annotations:
+    gitops.monedula.dev/mock-state-file: state.yaml
+spec:
+  bootstrapServers: localhost:9092
+  defaults:
+    replicaPlacement:
+      constraints: '{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}}]}'
+`
+	path := filepath.Join(dir, "cluster.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(cluster), 0o644))
+
+	stdout, stderr, err := runSplit(t, "import", "cluster", "-c", path)
+	require.NoError(t, err, stderr)
+	require.NotContains(t, stdout, "replicationFactor")
+	require.NotContains(t, stdout, "confluent.placement.constraints")
+	require.Contains(t, stderr, `topic "bare" has no placement constraint`)
+	require.Contains(t, stderr, "--allow-destructive")
+}

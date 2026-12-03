@@ -24,7 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `doctor` check `replica-placement`: every rack of the declared constraint
   has enough brokers, and the cluster has enough brokers in all.
 - `import cluster` leaves a topic's placement constraint out of its manifest
-  when it equals the cluster's declared one.
+  when it equals the cluster's declared one, and warns about a topic that has
+  no placement constraint (applying the manifests would set the declared one,
+  which needs `--allow-destructive`) and about a kept constraint that cannot be
+  read.
 
 ### Changed
 

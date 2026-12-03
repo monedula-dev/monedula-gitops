@@ -1483,4 +1483,46 @@ func TestBuildLeavesOutAPlacementConstraintEqualToTheDeclaredOne(t *testing.T) {
 	})
 }
 
+func TestBuildWarnsAboutPlacementConstraintsThatNeedAttention(t *testing.T) {
+	declared := `{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":2,"constraints":{"rack":"dc2"}}]}`
+	live := `{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":2,"constraints":{"rack":"dc2"}}],"observers":[]}`
+	other := `{"version":1,"replicas":[{"count":3,"constraints":{"rack":"dc1"}}]}`
+	json := importer.BuildOptions{ClusterReplicaPlacement: true, ClusterPlacementConstraint: declared}
+	warnings := func(cfg map[string]string, opt importer.BuildOptions) []string {
+		snap := importer.Snapshot{Topics: []importer.TopicSnapshot{{Name: "orders", Partitions: 6, ReplicationFactor: 3, Config: cfg}}}
+		return importer.Build(snap, "prod", nil, nil, opt).Warnings
+	}
+
+	t.Run("a topic with no constraint on a cluster that declares one", func(t *testing.T) {
+		w := warnings(map[string]string{"retention.ms": "1000"}, json)
+		require.Len(t, w, 1)
+		require.Contains(t, w[0], `topic "orders" has no placement constraint`)
+		require.Contains(t, w[0], "applying the manifests will set the cluster's declared one")
+		require.Contains(t, w[0], "--allow-destructive")
+	})
+	t.Run("a kept constraint that does not parse", func(t *testing.T) {
+		w := warnings(map[string]string{placementKey: `{"version":9}`}, json)
+		require.Len(t, w, 1)
+		require.Contains(t, w[0], `topic "orders"`)
+		require.Contains(t, w[0], "will not validate until it is corrected")
+	})
+	t.Run("no warning in the other cases", func(t *testing.T) {
+		for name, c := range map[string]struct {
+			cfg map[string]string
+			opt importer.BuildOptions
+		}{
+			"equal to the declared one":           {map[string]string{placementKey: live}, json},
+			"different but valid":                 {map[string]string{placementKey: other}, json},
+			"cluster leaves it to the brokers":    {nil, importer.BuildOptions{ClusterReplicaPlacement: true}},
+			"broker-stamped, BrokerDefault":       {map[string]string{placementKey: live}, importer.BuildOptions{ClusterReplicaPlacement: true}},
+			"cluster declares no placement":       {nil, importer.BuildOptions{}},
+			"unparsable but no declared JSON one": {map[string]string{placementKey: "x"}, importer.BuildOptions{ClusterReplicaPlacement: true}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				require.Empty(t, warnings(c.cfg, c.opt))
+			})
+		}
+	})
+}
+
 const placementKey = "confluent.placement.constraints"

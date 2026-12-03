@@ -256,10 +256,21 @@ func Build(snap Snapshot, clusterName string, accessBackends []string, mdsCfg *v
 			tp.Spec.ReplicationFactor = &rf
 		}
 		cfg := ts.Config
-		if live, ok := cfg[placement.ConfigKey]; ok && opt.ClusterPlacementConstraint != "" &&
-			placement.Equal(live, opt.ClusterPlacementConstraint) {
-			cfg = maps.Clone(cfg)
-			delete(cfg, placement.ConfigKey)
+		if opt.ClusterPlacementConstraint != "" {
+			live, ok := cfg[placement.ConfigKey]
+			switch {
+			case !ok:
+				warnings = append(warnings, fmt.Sprintf(
+					"topic %q has no placement constraint on the cluster; applying the manifests will set the cluster's declared one (needs --allow-destructive)", ts.Name))
+			case placement.Equal(live, opt.ClusterPlacementConstraint):
+				cfg = maps.Clone(cfg)
+				delete(cfg, placement.ConfigKey)
+			default:
+				if _, err := placement.Parse(live); err != nil {
+					warnings = append(warnings, fmt.Sprintf(
+						"topic %q has a placement constraint that cannot be read (%v); it is kept as it is and the manifest will not validate until it is corrected", ts.Name, err))
+				}
+			}
 		}
 		if len(cfg) > 0 {
 			tp.Spec.Config = cfg
