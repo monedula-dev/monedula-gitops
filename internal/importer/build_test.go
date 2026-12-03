@@ -1429,3 +1429,58 @@ func TestBuildOmitsRFUnderClusterReplicaPlacement(t *testing.T) {
 		t.Fatalf("mirror topic RF must be emitted without replica placement, got %v", rf)
 	}
 }
+
+func TestBuildLeavesOutAPlacementConstraintEqualToTheDeclaredOne(t *testing.T) {
+	declared := `{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":2,"constraints":{"rack":"dc2"}}]}`
+	// The broker returns the constraint in its own form: an empty observers
+	// list added and the same meaning.
+	live := `{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":2,"constraints":{"rack":"dc2"}}],"observers":[]}`
+	other := `{"version":1,"replicas":[{"count":3,"constraints":{"rack":"dc1"}}]}`
+	opt := importer.BuildOptions{ClusterReplicaPlacement: true, ClusterPlacementConstraint: declared}
+
+	t.Run("an equal constraint is left out, with no replication factor", func(t *testing.T) {
+		snap := importer.Snapshot{Topics: []importer.TopicSnapshot{
+			{Name: "same", Partitions: 6, ReplicationFactor: 4, Config: map[string]string{
+				placementKey: live, "retention.ms": "1000"}},
+		}}
+		tp := importer.Build(snap, "prod", nil, nil, opt).Topics[0]
+		require.NotContains(t, tp.Spec.Config, placementKey)
+		require.Equal(t, "1000", tp.Spec.Config["retention.ms"])
+		require.Nil(t, tp.Spec.ReplicationFactor)
+		require.Equal(t, live, snap.Topics[0].Config[placementKey], "the snapshot is not changed")
+	})
+	t.Run("a topic with only the constraint gets no config at all", func(t *testing.T) {
+		snap := importer.Snapshot{Topics: []importer.TopicSnapshot{
+			{Name: "same", Partitions: 6, ReplicationFactor: 4, Config: map[string]string{placementKey: live}},
+		}}
+		tp := importer.Build(snap, "prod", nil, nil, opt).Topics[0]
+		require.Empty(t, tp.Spec.Config)
+	})
+	t.Run("a different constraint is kept verbatim", func(t *testing.T) {
+		snap := importer.Snapshot{Topics: []importer.TopicSnapshot{
+			{Name: "own", Partitions: 6, ReplicationFactor: 3, Config: map[string]string{placementKey: other}},
+		}}
+		tp := importer.Build(snap, "prod", nil, nil, opt).Topics[0]
+		require.Equal(t, other, tp.Spec.Config[placementKey])
+		require.Nil(t, tp.Spec.ReplicationFactor)
+	})
+	t.Run("a topic without a constraint gets none and no replication factor", func(t *testing.T) {
+		snap := importer.Snapshot{Topics: []importer.TopicSnapshot{
+			{Name: "bare", Partitions: 6, ReplicationFactor: 3},
+		}}
+		tp := importer.Build(snap, "prod", nil, nil, opt).Topics[0]
+		require.NotContains(t, tp.Spec.Config, placementKey)
+		require.Nil(t, tp.Spec.ReplicationFactor)
+	})
+	t.Run("without a declared constraint an equal-looking one is kept", func(t *testing.T) {
+		snap := importer.Snapshot{Topics: []importer.TopicSnapshot{
+			{Name: "same", Partitions: 6, ReplicationFactor: 4, Config: map[string]string{placementKey: live}},
+		}}
+		for _, o := range []importer.BuildOptions{{}, {ClusterReplicaPlacement: true}} {
+			tp := importer.Build(snap, "prod", nil, nil, o).Topics[0]
+			require.Equal(t, live, tp.Spec.Config[placementKey])
+		}
+	})
+}
+
+const placementKey = "confluent.placement.constraints"

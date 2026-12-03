@@ -190,9 +190,10 @@ func runImportCluster(cmd *cobra.Command, f *importFlags) error {
 
 	// 6. Reconstruct manifests.
 	res := importer.Build(snap, selected, v1alpha1.EffectiveAccessBackends(cl), mdsCfg, importer.BuildOptions{
-		ConnectingUser:          connectingUser,
-		IncludeConnectingUser:   f.includeConnectingUser,
-		ClusterReplicaPlacement: cl.Spec.Defaults.HasReplicaPlacement(),
+		ConnectingUser:             connectingUser,
+		IncludeConnectingUser:      f.includeConnectingUser,
+		ClusterReplicaPlacement:    cl.Spec.Defaults.HasReplicaPlacement(),
+		ClusterPlacementConstraint: cl.Spec.Defaults.DeclaredConstraint(),
 	})
 
 	// 7. Assign namespaces from the namespace flags.

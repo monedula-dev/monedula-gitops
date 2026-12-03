@@ -2,6 +2,7 @@ package importer
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -166,6 +167,12 @@ type BuildOptions struct {
 	// imported KafkaTopic and KafkaMirrorTopic, because validation rejects it
 	// on such a cluster.
 	ClusterReplicaPlacement bool
+	// ClusterPlacementConstraint is the placement constraint the target
+	// KafkaCluster declares as JSON, or "" when it declares none or leaves it
+	// to the brokers (BrokerDefault). A topic whose live constraint means the
+	// same is imported without it, as the cluster default supplies it; any
+	// other constraint is kept as it is.
+	ClusterPlacementConstraint string
 }
 
 // Build converts a snapshot into manifests stamped with clusterName as
@@ -248,8 +255,14 @@ func Build(snap Snapshot, clusterName string, accessBackends []string, mdsCfg *v
 			rf := ts.ReplicationFactor
 			tp.Spec.ReplicationFactor = &rf
 		}
-		if len(ts.Config) > 0 {
-			tp.Spec.Config = ts.Config
+		cfg := ts.Config
+		if live, ok := cfg[placement.ConfigKey]; ok && opt.ClusterPlacementConstraint != "" &&
+			placement.Equal(live, opt.ClusterPlacementConstraint) {
+			cfg = maps.Clone(cfg)
+			delete(cfg, placement.ConfigKey)
+		}
+		if len(cfg) > 0 {
+			tp.Spec.Config = cfg
 		}
 		topics = append(topics, tp)
 		topicByName[ts.Name] = tp
