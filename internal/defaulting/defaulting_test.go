@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/monedula-dev/monedula-gitops/internal/api/v1alpha1"
+	"github.com/monedula-dev/monedula-gitops/internal/placement"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -172,4 +173,38 @@ func TestTopicClusterRFSkippedWithClusterReplicaPlacement(t *testing.T) {
 		ReplicaPlacement:  &v1alpha1.ReplicaPlacement{Constraints: v1alpha1.ReplicaPlacementBrokerDefault},
 	})
 	require.Nil(t, tp.Spec.ReplicationFactor)
+}
+
+func TestTopicGetsTheDeclaredPlacementConstraint(t *testing.T) {
+	const c = `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"dc1"}},{"count":1,"constraints":{"rack":"dc2"}}]}`
+	defaults := &v1alpha1.ClusterDefaults{ReplicaPlacement: &v1alpha1.ReplicaPlacement{Constraints: c}}
+
+	plain := &v1alpha1.KafkaTopic{}
+	Topic(plain, defaults)
+	require.Equal(t, c, plain.Spec.Config[placement.ConfigKey])
+	require.Nil(t, plain.Spec.ReplicationFactor)
+
+	own := &v1alpha1.KafkaTopic{}
+	own.Spec.Config = map[string]string{placement.ConfigKey: "own"}
+	Topic(own, defaults)
+	require.Equal(t, "own", own.Spec.Config[placement.ConfigKey], "a topic's own constraint wins")
+}
+
+func TestTopicGetsNoConstraintUnderBrokerDefault(t *testing.T) {
+	defaults := &v1alpha1.ClusterDefaults{ReplicaPlacement: &v1alpha1.ReplicaPlacement{Constraints: v1alpha1.ReplicaPlacementBrokerDefault}}
+	tp := &v1alpha1.KafkaTopic{}
+	Topic(tp, defaults)
+	_, has := tp.Spec.Config[placement.ConfigKey]
+	require.False(t, has)
+}
+
+func TestDefaultingDoesNotShareTheConfigMapBetweenTopics(t *testing.T) {
+	const c = `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"dc1"}}]}`
+	defaults := &v1alpha1.ClusterDefaults{ReplicaPlacement: &v1alpha1.ReplicaPlacement{Constraints: c}}
+	a, b := &v1alpha1.KafkaTopic{}, &v1alpha1.KafkaTopic{}
+	Topic(a, defaults)
+	Topic(b, defaults)
+	a.Spec.Config["x"] = "y"
+	_, leaked := b.Spec.Config["x"]
+	require.False(t, leaked)
 }

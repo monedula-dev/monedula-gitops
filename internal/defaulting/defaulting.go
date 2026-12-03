@@ -40,6 +40,15 @@ func Topic(tp *v1alpha1.KafkaTopic, clusterDefaults *v1alpha1.ClusterDefaults) {
 		rf := *clusterDefaults.ReplicationFactor
 		tp.Spec.ReplicationFactor = &rf
 	}
+	// The cluster's declared placement constraint, for a topic that sets none.
+	if c := clusterDefaults.DeclaredConstraint(); c != "" {
+		if _, own := tp.Spec.Config[placement.ConfigKey]; !own {
+			if tp.Spec.Config == nil {
+				tp.Spec.Config = map[string]string{}
+			}
+			tp.Spec.Config[placement.ConfigKey] = c
+		}
+	}
 }
 
 // MirrorTopic applies defaults to a KafkaMirrorTopic. It deliberately does not
