@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-03
+
 ### Added
 
 - `rebalance-leaders` command: spreads the preferred leaders of declared
@@ -53,6 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A topic's own `confluent.placement.constraints` in `spec.config` is now
   validated offline: a value a broker would reject, such as one without a
   replica group, is a validation error instead of a failed apply.
+
+### Fixed
+
+- Leader distribution: after correcting a topic, one failed read of the new
+  layout (for example from a broker that does not know a just-created topic
+  yet) no longer ends in "the new layout could not be read back"; the read is
+  repeated like a read that returns the old layout.
 
 ## [1.2.0] - 2026-12-02
 
@@ -562,7 +571,8 @@ First public release.
   batched `DescribeTopicConfigs` request for all topics instead of one round-trip per topic
   (per-topic error semantics and result ordering are unchanged).
 
-[Unreleased]: https://github.com/monedula-dev/monedula-gitops/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/monedula-dev/monedula-gitops/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/monedula-dev/monedula-gitops/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/monedula-dev/monedula-gitops/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/monedula-dev/monedula-gitops/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/monedula-dev/monedula-gitops/compare/v0.1.0...v1.0.0

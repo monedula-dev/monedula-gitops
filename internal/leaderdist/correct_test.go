@@ -39,6 +39,9 @@ type watched struct {
 	inFlightFrom int
 	// layoutFailsFrom makes TopicLayout fail from that call on.
 	layoutFailsFrom int
+	// layoutFailsOn makes that one TopicLayout call fail, like a broker that
+	// does not know the topic yet.
+	layoutFailsOn int
 	// staleLayoutUntil makes TopicLayout calls 2..staleLayoutUntil return what
 	// the first call returned, like a broker whose metadata cache lags.
 	staleLayoutUntil int
@@ -66,6 +69,9 @@ func (w *watched) TopicLayout(ctx context.Context, topic string) ([]kafka.Partit
 	w.reads["TopicLayout"]++
 	if w.layoutFailsFrom > 0 && w.reads["TopicLayout"] >= w.layoutFailsFrom {
 		return nil, errors.New("REQUEST_TIMED_OUT")
+	}
+	if w.layoutFailsOn > 0 && w.reads["TopicLayout"] == w.layoutFailsOn {
+		return nil, errors.New("UNKNOWN_TOPIC_OR_PARTITION")
 	}
 	if n := w.reads["TopicLayout"]; n > 1 && n <= w.staleLayoutUntil {
 		return w.firstLayout, nil
@@ -187,6 +193,20 @@ func TestCorrectRereadFailureKeepsTheCorrection(t *testing.T) {
 	assert.Empty(t, res.ElectionError)
 	assert.Equal(t, res.Before, res.After, "After is not known")
 	assert.Equal(t, []string{"ReassignPartitions orders", "ElectPreferredLeaders orders"}, c.Calls())
+}
+
+// Right after a topic is created, the read-back may land on a broker that does
+// not know the topic yet. That passes; one failed read is not the outcome.
+func TestCorrectRereadsAgainAfterAFailedRead(t *testing.T) {
+	c := cluster(plainConstraint, part(0, 1, 2, 4, 5), part(1, 1, 2, 4, 5))
+	w := watch(c)
+	w.layoutFailsOn = 2
+	res, err := Correct(context.Background(), w, "orders", racks, fast())
+	require.NoError(t, err)
+	assert.Equal(t, OutcomeCorrected, res.Outcome)
+	assert.Empty(t, res.RereadError)
+	assert.Equal(t, map[string]int{"dc1": 1, "dc2": 1}, res.After.PreferredByRack)
+	assert.Equal(t, 3, w.reads["TopicLayout"])
 }
 
 func TestCorrectRereadsOnlyTheLayout(t *testing.T) {

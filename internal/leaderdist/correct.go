@@ -309,8 +309,18 @@ func Correct(ctx context.Context, adm Admin, topic string, racks []string, opt O
 		for attempt := 1; ; attempt++ {
 			layout, err := adm.TopicLayout(ctx, topic)
 			if err != nil {
+				// The broker asked may not know the topic yet, or the read
+				// may fail for a moment; only a read that keeps failing is
+				// reported.
 				res.RereadError = err.Error()
-				return res, nil
+				if attempt >= opt.Attempts {
+					break
+				}
+				if serr := opt.Sleep(ctx, opt.Backoff); serr != nil {
+					break
+				}
+				res.RereadError = ""
+				continue
 			}
 			reordered, led := applied(layout, plan, elect)
 			if reordered && (led || !wantLeaders || attempt >= opt.Attempts) {
