@@ -8,17 +8,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 )
 
 // ConfigKey is the topic config that holds a topic's placement constraint.
 const ConfigKey = "confluent.placement.constraints"
 
-// Group is a number of replicas, or observers, placed in one rack.
+// Group is a number of replicas, or observers, and the constraints on where
+// they go. A group without a rack constraint may go to any rack.
 type Group struct {
-	Count int
-	Rack  string
+	Count       int
+	Constraints map[string]string
 }
+
+// Rack returns the rack the group is pinned to, or "" when it may go anywhere.
+func (g Group) Rack() string { return g.Constraints["rack"] }
 
 // Constraint is a parsed placement constraint. The order of the groups is
 // part of it: the broker puts the preferred leader in the first replica group.
@@ -63,6 +68,15 @@ func Parse(s string) (Constraint, error) {
 	if len(c.Replicas) == 0 {
 		return Constraint{}, errors.New("replicas must list at least one group")
 	}
+	racks := map[string]bool{}
+	for i, g := range c.Replicas {
+		if r := g.Rack(); r != "" {
+			if racks[r] {
+				return Constraint{}, fmt.Errorf("replicas[%d]: rack %q is in more than one replica group", i, r)
+			}
+			racks[r] = true
+		}
+	}
 	if c.Observers, err = groups("observers", w.Observers); err != nil {
 		return Constraint{}, err
 	}
@@ -78,11 +92,12 @@ func groups(field string, in []wireGroup) ([]Group, error) {
 		if g.Count < 1 {
 			return nil, fmt.Errorf("%s[%d].count must be at least 1", field, i)
 		}
-		rack := g.Constraints["rack"]
-		if rack == "" || len(g.Constraints) != 1 {
-			return nil, fmt.Errorf("%s[%d].constraints must hold exactly one key, rack, with a value", field, i)
+		if rack, ok := g.Constraints["rack"]; ok && rack == "" {
+			return nil, fmt.Errorf("%s[%d].constraints.rack must not be empty", field, i)
 		}
-		out = append(out, Group{Count: g.Count, Rack: rack})
+		cs := map[string]string{}
+		maps.Copy(cs, g.Constraints)
+		out = append(out, Group{Count: g.Count, Constraints: cs})
 	}
 	return out, nil
 }
@@ -92,7 +107,7 @@ func (c Constraint) Canonical() string {
 	conv := func(in []Group) []wireGroup {
 		out := make([]wireGroup, 0, len(in))
 		for _, g := range in {
-			out = append(out, wireGroup{Count: g.Count, Constraints: map[string]string{"rack": g.Rack}})
+			out = append(out, wireGroup(g))
 		}
 		return out
 	}
@@ -118,23 +133,40 @@ func Equal(a, b string) bool {
 	return ca.Canonical() == cb.Canonical()
 }
 
-// ReplicaRacks returns the racks of the replica groups, in order, each once.
+// ReplicaRacks returns the racks the replica groups name, in order, each once.
 func (c Constraint) ReplicaRacks() []string {
 	var out []string
 	for _, g := range c.Replicas {
-		if !slices.Contains(out, g.Rack) {
-			out = append(out, g.Rack)
+		if r := g.Rack(); r != "" && !slices.Contains(out, r) {
+			out = append(out, r)
 		}
 	}
 	return out
 }
 
+// AnyRack reports whether some replica group is not pinned to a rack.
+func (c Constraint) AnyRack() bool {
+	return slices.ContainsFunc(c.Replicas, func(g Group) bool { return g.Rack() == "" })
+}
+
 // BrokersNeeded returns, per rack, how many brokers one partition occupies
-// there: replicas plus observers.
+// there: replicas plus observers. Groups that name no rack are not counted.
 func (c Constraint) BrokersNeeded() map[string]int {
 	out := map[string]int{}
 	for _, g := range slices.Concat(c.Replicas, c.Observers) {
-		out[g.Rack] += g.Count
+		if r := g.Rack(); r != "" {
+			out[r] += g.Count
+		}
 	}
 	return out
+}
+
+// TotalBrokersNeeded returns how many brokers one partition occupies in all:
+// every replica and observer, whatever its rack.
+func (c Constraint) TotalBrokersNeeded() int {
+	n := 0
+	for _, g := range slices.Concat(c.Replicas, c.Observers) {
+		n += g.Count
+	}
+	return n
 }

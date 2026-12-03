@@ -17,17 +17,21 @@ const (
 	v2Reordered  = `{"observerPromotionPolicy":"under-min-isr","version":2,"replicas":[{"count":1,"constraints":{"rack":"dc1"}}],"observers":[{"count":1,"constraints":{"rack":"dc2"}}]}`
 )
 
+func grp(n int, rack string) Group {
+	return Group{Count: n, Constraints: map[string]string{"rack": rack}}
+}
+
 func TestParseAcceptsVersionOneAndTwo(t *testing.T) {
 	c, err := Parse(v1Plain)
 	require.NoError(t, err)
 	assert.Equal(t, 1, c.Version)
-	assert.Equal(t, []Group{{Count: 2, Rack: "dc1"}, {Count: 2, Rack: "dc2"}}, c.Replicas)
+	assert.Equal(t, []Group{grp(2, "dc1"), grp(2, "dc2")}, c.Replicas)
 	assert.Empty(t, c.Observers)
 
 	c, err = Parse(v2Observers)
 	require.NoError(t, err)
 	assert.Equal(t, 2, c.Version)
-	assert.Equal(t, []Group{{Count: 1, Rack: "dc2"}}, c.Observers)
+	assert.Equal(t, []Group{grp(1, "dc2")}, c.Observers)
 	assert.Equal(t, "under-min-isr", c.ObserverPromotionPolicy)
 }
 
@@ -35,7 +39,7 @@ func TestParseAcceptsObserversInVersionOne(t *testing.T) {
 	c, err := Parse(v1Observers)
 	require.NoError(t, err)
 	assert.Equal(t, 1, c.Version)
-	assert.Equal(t, []Group{{Count: 1, Rack: "dc2"}}, c.Observers)
+	assert.Equal(t, []Group{grp(1, "dc2")}, c.Observers)
 }
 
 func TestParseRejects(t *testing.T) {
@@ -47,13 +51,13 @@ func TestParseRejects(t *testing.T) {
 		"no replicas":            `{"version":1,"replicas":[]}`,
 		"zero count":             `{"version":1,"replicas":[{"count":0,"constraints":{"rack":"a"}}]}`,
 		"negative count":         `{"version":1,"replicas":[{"count":-1,"constraints":{"rack":"a"}}]}`,
-		"no rack":                `{"version":1,"replicas":[{"count":1,"constraints":{}}]}`,
-		"empty rack":             `{"version":1,"replicas":[{"count":1,"constraints":{"rack":""}}]}`,
-		"other constraint key":   `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a","zone":"z"}}]}`,
 		"unknown top key":        `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a"}}],"bogus":1}`,
 		"zero observer count":    `{"version":2,"replicas":[{"count":1,"constraints":{"rack":"a"}}],"observers":[{"count":0,"constraints":{"rack":"b"}}]}`,
 		"promotion policy in v1": `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a"}}],"observerPromotionPolicy":"under-min-isr"}`,
 		"empty":                  ``,
+		"explicitly empty rack":  `{"version":1,"replicas":[{"count":1,"constraints":{"rack":""}}]}`,
+		"non-string constraint":  `{"version":1,"replicas":[{"count":1,"constraints":{"rack":1}}]}`,
+		"rack in two groups":     `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a"}},{"count":1,"constraints":{"rack":"a"}}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse(in)
@@ -92,4 +96,51 @@ func TestCanonicalIsStable(t *testing.T) {
 	assert.Equal(t, a.Canonical(), b.Canonical())
 	_, err = Parse(a.Canonical())
 	assert.NoError(t, err, "the canonical form parses")
+}
+
+func TestParseAcceptsGroupsWithoutARack(t *testing.T) {
+	for name, in := range map[string]string{
+		"no constraints key":                  `{"version":2,"replicas":[{"count":3}]}`,
+		"empty constraints":                   `{"version":2,"replicas":[{"count":3,"constraints":{}}]}`,
+		"other constraint key":                `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a","zone":"z"}}]}`,
+		"v2 without policy":                   `{"version":2,"replicas":[{"count":1,"constraints":{"rack":"a"}}]}`,
+		"same rack in observers and replicas": `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a"}}],"observers":[{"count":1,"constraints":{"rack":"a"}}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse(in)
+			assert.NoError(t, err)
+		})
+	}
+	c, err := Parse(`{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a","zone":"z"}}]}`)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"rack": "a", "zone": "z"}, c.Replicas[0].Constraints)
+	assert.Equal(t, "a", c.Replicas[0].Rack())
+}
+
+func TestEqualTreatsAMissingAndAnEmptyConstraintsAsOne(t *testing.T) {
+	assert.True(t, Equal(`{"version":2,"replicas":[{"count":2}]}`, `{"version":2,"replicas":[{"count":2,"constraints":{}}],"observers":[]}`))
+	assert.True(t, Equal(
+		`{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a","zone":"z"}}]}`,
+		`{"version":1,"replicas":[{"count":1,"constraints":{"zone":"z","rack":"a"}}]}`))
+	assert.False(t, Equal(
+		`{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a","zone":"z"}}]}`,
+		`{"version":1,"replicas":[{"count":1,"constraints":{"rack":"a"}}]}`))
+	assert.False(t, Equal(
+		`{"version":2,"replicas":[{"count":1}]}`,
+		`{"version":2,"replicas":[{"count":1}],"observerPromotionPolicy":"under-min-isr"}`),
+		"a version 2 constraint without a policy is not one with a policy")
+}
+
+func TestAnyRackAndTotals(t *testing.T) {
+	c, err := Parse(`{"version":2,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":1}],"observers":[{"count":1,"constraints":{"rack":"dc2"}}]}`)
+	require.NoError(t, err)
+	assert.True(t, c.AnyRack())
+	assert.Equal(t, []string{"dc1"}, c.ReplicaRacks())
+	assert.Equal(t, map[string]int{"dc1": 2, "dc2": 1}, c.BrokersNeeded())
+	assert.Equal(t, 4, c.TotalBrokersNeeded())
+
+	c, err = Parse(v1Plain)
+	require.NoError(t, err)
+	assert.False(t, c.AnyRack())
+	assert.Equal(t, 4, c.TotalBrokersNeeded())
 }
