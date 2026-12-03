@@ -453,6 +453,13 @@ func ValidateUserShape(u *v1alpha1.KafkaUser) []error {
 	return errs
 }
 
+// clusterDeclaresPlacement reports whether the named cluster is known and
+// declares defaults.replicaPlacement.
+func clusterDeclaresPlacement(clusters map[string]*v1alpha1.KafkaCluster, name string) bool {
+	cl, ok := clusters[name]
+	return ok && cl != nil && cl.Spec.Defaults.HasReplicaPlacement()
+}
+
 func Validate(in Input) []error {
 	var errs []error
 	seen := map[string]string{} // "cluster\x00topicName" -> resource name
@@ -477,8 +484,10 @@ func Validate(in Input) []error {
 		// Replication factor and Confluent replica-placement constraints are
 		// mutually exclusive: when a placement constraint is configured the broker
 		// derives replication from it, so an explicit replication factor must be
-		// omitted. Reject the combination early with a clear message.
-		if tp.Spec.ReplicationFactor != nil {
+		// omitted. Reject the combination early with a clear message. A cluster
+		// that declares replica placement gets its own message below, and its
+		// defaulted constraint would only repeat it here.
+		if tp.Spec.ReplicationFactor != nil && !clusterDeclaresPlacement(in.Clusters, tp.Spec.ClusterRef.Name) {
 			if _, hasPlacement := tp.Spec.Config[placement.ConfigKey]; hasPlacement {
 				errs = append(errs, errf("KafkaTopic %s: spec.replicationFactor and config %q are mutually exclusive; omit replicationFactor and let the placement constraint determine replication", name, placement.ConfigKey))
 			}

@@ -2608,3 +2608,33 @@ func TestTopicReplicationFactorRejectedUnderDeclaredConstraint(t *testing.T) {
 	})
 	require.True(t, errorsContain(errs, "spec.replicationFactor must be omitted"), "got %v", errs)
 }
+
+// A topic that sets replicationFactor on a cluster with a declared constraint
+// gets the cluster-level message only: defaulting puts the constraint into the
+// topic's config, and a second "mutually exclusive" error would say the same.
+func TestTopicReplicationFactorOnDeclaredConstraintClusterReportsOnce(t *testing.T) {
+	rf := 3
+	tp := topic("orders", "prod", "payments.orders", 6)
+	tp.Spec.ReplicationFactor = &rf
+	tp.Spec.Config = map[string]string{"confluent.placement.constraints": declaredConstraint}
+	errs := Validate(Input{
+		Topics:   []*v1alpha1.KafkaTopic{tp},
+		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": declaredCluster()},
+	})
+	require.True(t, errorsContain(errs, "spec.replicationFactor must be omitted"), "got %v", errs)
+	require.False(t, errorsContain(errs, "mutually exclusive"), "got %v", errs)
+	require.Len(t, errs, 1)
+}
+
+func TestTopicReplicationFactorAndOwnConstraintOnPlainClusterStillMutuallyExclusive(t *testing.T) {
+	rf := 3
+	tp := topic("orders", "prod", "payments.orders", 6)
+	tp.Spec.ReplicationFactor = &rf
+	tp.Spec.Config = map[string]string{"confluent.placement.constraints": declaredConstraint}
+	errs := Validate(Input{
+		Topics:   []*v1alpha1.KafkaTopic{tp},
+		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cfgCluster()},
+	})
+	require.True(t, errorsContain(errs, "mutually exclusive"), "got %v", errs)
+	require.Len(t, errs, 1)
+}
