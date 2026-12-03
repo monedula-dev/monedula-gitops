@@ -56,6 +56,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   validated offline: a value a broker would reject, such as one without a
   replica group, is a validation error instead of a failed apply.
 
+### Fixed
+
+- Leader distribution: after correcting a topic, one failed read of the new
+  layout (for example from a broker that does not know a just-created topic
+  yet) no longer ends in "the new layout could not be read back"; the read is
+  repeated like a read that returns the old layout.
+
 ## [1.2.0] - 2026-12-02
 
 ### Added
