@@ -518,6 +518,12 @@ func retryReadOnly(run func() (string, int), pass func(string, int) bool) (strin
 	}
 }
 
+// fileExists reports whether path names an existing regular file.
+func fileExists(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().IsRegular()
+}
+
 // scenarioManifestsDir resolves the manifests directory a mode should apply
 // for scenarioDir. Almost every scenario uses one shared manifests/ directory
 // for both cli and k8s modes; scenario 25-kafka-user is the sole exception
@@ -566,6 +572,11 @@ func runCLIScenario(t *testing.T, scenarioDir string, stack composeStack) {
 	}
 
 	clusterConfigFile := filepath.Join(profileDir, "cluster.yaml")
+	if own := filepath.Join(scenarioDir, "cluster.yaml"); fileExists(own) {
+		// A scenario that needs different cluster defaults than its profile
+		// declares brings its own cluster file; the brokers are the profile's.
+		clusterConfigFile = own
+	}
 
 	// Multi-step scenarios: execute the ordered steps, then the liveState check.
 	if len(exp.Steps) > 0 {
@@ -1008,6 +1019,7 @@ func TestMultiRackScenarios(t *testing.T) {
 		filepath.Join(repoRoot, "scenarios", "28-leader-distribution-observers"),
 		filepath.Join(repoRoot, "scenarios", "29-leader-skew-report"),
 		filepath.Join(repoRoot, "scenarios", "30-rebalance-leaders"),
+		filepath.Join(repoRoot, "scenarios", "31-declared-placement"),
 	}
 	for _, sd := range scenarios {
 		sd := sd

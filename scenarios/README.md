@@ -38,6 +38,7 @@ human-readable README and the machine-checked e2e test.
 | `28-leader-distribution-observers` | cli | multi-rack | The same on a topic with observers, which verifies Confluent's undocumented observers wire field on every supported Confluent Server line |
 | `29-leader-skew-report` | cli | multi-rack | A topic created outside the tool is skewed: `diff` and `verify` report it as an informational finding (exit 0) and `apply` leaves it alone |
 | `30-rebalance-leaders` | cli | multi-rack | A topic created outside the tool is skewed: `rebalance-leaders --dry-run` shows the correction and `rebalance-leaders` spreads the preferred leaders over both racks |
+| `31-declared-placement` | cli | multi-rack | The cluster declares the placement constraint itself: new topics are created with it, a topic that has another one is changed only with `--allow-destructive`, and `verify` is clean afterwards |
 
 ## Scenario convention
 
@@ -51,6 +52,10 @@ Every scenario directory contains:
 - `expect.yaml` — the declarative contract: CLI exit codes, k8s conditions, admission assertions, live Kafka state
 - `README.md` — human explanation of the teaching point, commands, and expected outcome
 - `cleanup.sh` — removes any state the scenario created; accepts a `<cli|k8s>` argument
+- optionally `cluster.yaml` — in cli mode, a cluster file that replaces the profile's
+  `cluster.yaml` for this scenario alone (the brokers are still the profile's). Use it
+  when a scenario needs other cluster defaults than its profile declares; the other
+  scenarios of the profile keep the profile's file.
 
 `manifests/` is applied identically in both cli and k8s modes for every
 scenario except `25-kafka-user`, which uses `manifests-cli/` and
