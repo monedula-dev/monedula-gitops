@@ -9,8 +9,8 @@ A topic created outside the tool, here with `kafka-topics`, gets every preferred
 leader in the first rack of the placement constraint. `diff` and `verify` report
 that as the informational finding `LeaderDistributionSkewed` and `verify` still
 exits 0. The CLI corrects leader distribution only for topics that `apply`
-creates or grows; for any other topic the correction is the operator's job, so
-`apply` leaves this topic alone.
+creates or grows, so `apply` leaves this topic alone. `rebalance-leaders` (see
+scenario 30) or the operator corrects an existing topic.
 
 ## Expected outcome
 

@@ -137,7 +137,7 @@ func leaderDistributionFindings(ctx context.Context, plan *pipeline.Plan, admin 
 		// No Field, From or To: like the mirror findings, this one carries its
 		// facts in the message, and the renderers print a field as
 		// "[field=... from -> to]".
-		op.Message = fmt.Sprintf("preferred leaders are not spread evenly across the racks (%s); %d partition(s) to flip; the operator corrects this, while the CLI corrects only topics it creates or grows",
+		op.Message = fmt.Sprintf("preferred leaders are not spread evenly across the racks (%s); %d partition(s) to flip; run rebalance-leaders to correct it, or let the operator do so",
 			counts, obs.Flips)
 		out = append(out, op)
 	}

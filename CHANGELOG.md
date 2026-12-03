@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `rebalance-leaders` command: spreads the preferred leaders of declared
+  topics that already exist across the racks listed in
+  `defaults.replicaPlacement.leaderDistribution.racks`, the same correction
+  `apply` runs for topics it creates or grows. `--dry-run` shows what would
+  change; `--topic` (repeatable) limits the run. Topics with a reassignment in
+  flight are deferred, and topics that opted out, are not in `Enforce` mode or
+  do not qualify are skipped. The command exits 2 when a topic fails.
+
+### Changed
+
+- The `LeaderDistributionSkewed` finding now names `rebalance-leaders` as the
+  way to correct a skewed topic from the CLI.
+
 ## [1.2.0] - 2026-12-02
 
 ### Added

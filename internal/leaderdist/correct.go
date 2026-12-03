@@ -184,8 +184,9 @@ func moveLeaders(leaders map[int32]int, before []kafka.PartitionLayout, plan []k
 	}
 }
 
-// inFlightDetail explains a Deferred outcome.
-const inFlightDetail = "a partition reassignment is in flight"
+// InFlightDetail explains a Deferred outcome. It is the text a dry run and a
+// real run both show for a topic with a reassignment in flight.
+const InFlightDetail = "a partition reassignment is in flight"
 
 // Correct spreads the preferred leaders of topic across racks and elects
 // them. It only ever reorders replicas within a partition.
@@ -218,7 +219,7 @@ func Correct(ctx context.Context, adm Admin, topic string, racks []string, opt O
 		return failed(Result{}, fmt.Errorf("checking reassignments of topic %q: %w", topic, err))
 	}
 	if busy {
-		return Result{Outcome: OutcomeDeferred, Detail: inFlightDetail}, nil
+		return Result{Outcome: OutcomeDeferred, Detail: InFlightDetail}, nil
 	}
 
 	var in Input
@@ -256,7 +257,7 @@ func Correct(ctx context.Context, adm Admin, topic string, racks []string, opt O
 			return failed(res, fmt.Errorf("checking reassignments of topic %q: %w", topic, err))
 		}
 		if busy {
-			res.Outcome, res.Detail = OutcomeDeferred, inFlightDetail+"; it started while the layout was being read"
+			res.Outcome, res.Detail = OutcomeDeferred, InFlightDetail+"; it started while the layout was being read"
 			return res, nil
 		}
 		if err := adm.ReassignPartitions(ctx, topic, plan); err != nil {

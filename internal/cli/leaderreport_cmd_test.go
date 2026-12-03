@@ -21,7 +21,7 @@ import (
 // (ObserveOnly) have both preferred leaders in dc1; "even" is balanced. The
 // declared topics match the live ones, so the leader findings are the only
 // operations.
-func leaderCmdFixture(t *testing.T) (manifests, clusterFile string) {
+func leaderCmdFixture(t *testing.T) (manifests, clusterFile string, k *kafkamock.Client) {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(name, body string) string {
@@ -60,7 +60,7 @@ spec:
 	for _, n := range []string{"skewed", "even", "watched"} {
 		live = append(live, kafka.TopicState{Name: n, Partitions: 2, Config: map[string]string{leaderdist.ConstraintKey: reportConstraint}})
 	}
-	k := kafkamock.New(live, nil)
+	k = kafkamock.New(live, nil)
 	k.SetBrokerRacks(map[int32]string{1: "dc1", 2: "dc1", 4: "dc2", 5: "dc2"})
 	k.SetTopicLayout("skewed", []kafka.PartitionLayout{reportPart(0, 1, 2, 4, 5), reportPart(1, 1, 2, 4, 5)})
 	k.SetTopicLayout("watched", []kafka.PartitionLayout{reportPart(0, 1, 2, 4, 5), reportPart(1, 1, 2, 4, 5)})
@@ -69,11 +69,11 @@ spec:
 	old := liveClientBuilder
 	liveClientBuilder = func(*pipeline.Plan, []string) (kafka.AdminClient, func(), error) { return k, func() {}, nil }
 	t.Cleanup(func() { liveClientBuilder = old })
-	return filepath.Join(dir, "topics"), clusterFile
+	return filepath.Join(dir, "topics"), clusterFile, k
 }
 
 func TestDiffShowsTheLeaderSkewFinding(t *testing.T) {
-	manifests, clusterFile := leaderCmdFixture(t)
+	manifests, clusterFile, _ := leaderCmdFixture(t)
 
 	out, err := run(t, "diff", "-f", manifests, "--cluster-config-file", clusterFile)
 	require.NoError(t, err)
@@ -102,7 +102,7 @@ func TestDiffShowsTheLeaderSkewFinding(t *testing.T) {
 }
 
 func TestVerifyExitsZeroWithALeaderSkewFinding(t *testing.T) {
-	manifests, clusterFile := leaderCmdFixture(t)
+	manifests, clusterFile, _ := leaderCmdFixture(t)
 
 	out, err := run(t, "verify", "-f", manifests, "--cluster-config-file", clusterFile)
 	require.NoError(t, err, "an informational finding is never drift")

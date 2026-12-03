@@ -696,7 +696,7 @@ func runSteps(t *testing.T, scenarioDir, clusterConfigFile string, stack compose
 	var importedDir string // set by an "import" step; referenced via the "@imported" sentinel
 	for i, st := range steps {
 		switch st.Run {
-		case "apply", "verify", "diff":
+		case "apply", "verify", "diff", "rebalance-leaders":
 			manifests := filepath.Join(scenarioDir, "manifests")
 			switch {
 			case st.Manifests == "@imported":
@@ -1007,6 +1007,7 @@ func TestMultiRackScenarios(t *testing.T) {
 		filepath.Join(repoRoot, "scenarios", "27-leader-distribution"),
 		filepath.Join(repoRoot, "scenarios", "28-leader-distribution-observers"),
 		filepath.Join(repoRoot, "scenarios", "29-leader-skew-report"),
+		filepath.Join(repoRoot, "scenarios", "30-rebalance-leaders"),
 	}
 	for _, sd := range scenarios {
 		sd := sd

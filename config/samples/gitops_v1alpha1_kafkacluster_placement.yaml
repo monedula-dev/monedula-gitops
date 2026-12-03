@@ -14,7 +14,8 @@
 # replicas within a partition are reordered; no data moves, and observers are
 # kept. Topics whose layout does not match the placement constraint are skipped,
 # with the reason printed. diff and verify report a skew as the informational
-# finding LeaderDistributionSkewed. The principal needs the cluster-level Alter
+# finding LeaderDistributionSkewed, and `rebalance-leaders` corrects it for
+# topics that already exist. The principal needs the cluster-level Alter
 # permission; `doctor` checks it.
 apiVersion: gitops.monedula.dev/v1alpha1
 kind: KafkaCluster
