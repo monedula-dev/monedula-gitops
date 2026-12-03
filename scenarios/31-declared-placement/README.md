@@ -23,6 +23,21 @@ The broker returns a constraint in its own form (for example with
 reports no drift afterwards. A topic's own constraint in `spec.config` is
 changed the same way.
 
+## Things that are easy to miss
+
+- After an approved change the topic's existing partitions still have the old
+  layout, and `verify` is clean: the tool compares the constraint, not where
+  the replicas are. Moving them is left to Confluent's rebalancing tools.
+- A constraint change and a partition increase in the same `apply` run in that
+  order, so the new partitions follow the new constraint. Both need
+  `--allow-destructive`.
+- In the operator, a topic whose constraint change waits for approval does not
+  get its leader distribution corrected until the change is approved.
+- Removing the declared constraint from the cluster file, or going back to
+  `BrokerDefault`, changes nothing on topics that already carry it.
+- `import cluster` warns about a topic that has no constraint on the cluster,
+  because applying its manifest would set the declared one.
+
 The scenario uses its own `cluster.yaml`; the runner prefers it over the
 profile's file for this scenario only.
 

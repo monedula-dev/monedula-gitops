@@ -314,6 +314,19 @@ type ReplicaPlacement struct {
 	// confluent.log.placement.constraints and the tool sends no constraint.
 	// JSON: the tool sets it as confluent.placement.constraints on every
 	// topic of the cluster that does not set its own.
+	//
+	// Changing the constraint of a topic that exists needs the
+	// allow-destructive approval and moves no replicas: existing partitions
+	// keep their layout, new partitions follow the constraint, and the
+	// difference between the two is not reported as drift. While the change
+	// waits for approval the operator does not correct the topic's leader
+	// distribution either. Removing the constraint, or going back to
+	// BrokerDefault, leaves it on the topics that already have it.
+	//
+	// The API server checks only the length of this value. The constraint
+	// itself is checked by validate, and in the operator a constraint that
+	// cannot be used shows as ValidationFailed on each KafkaTopic of the
+	// cluster.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=4096
 	Constraints string `json:"constraints"`
