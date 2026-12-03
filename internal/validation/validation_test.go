@@ -600,7 +600,7 @@ func TestReplicationFactorAndPlacementMutuallyExclusive(t *testing.T) {
 	rf := 3
 	tp := topic("orders", "prod", "payments.orders", 6)
 	tp.Spec.ReplicationFactor = &rf
-	tp.Spec.Config = map[string]string{"confluent.placement.constraints": `{"version":2}`}
+	tp.Spec.Config = map[string]string{"confluent.placement.constraints": `{"version":2,"replicas":[{"count":3}]}`}
 	errs := Validate(Input{
 		Topics:   []*v1alpha1.KafkaTopic{tp},
 		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cfgCluster()},
@@ -611,7 +611,7 @@ func TestReplicationFactorAndPlacementMutuallyExclusive(t *testing.T) {
 
 func TestPlacementWithoutReplicationFactorIsValid(t *testing.T) {
 	tp := topic("orders", "prod", "payments.orders", 6) // no replicationFactor set
-	tp.Spec.Config = map[string]string{"confluent.placement.constraints": `{"version":2}`}
+	tp.Spec.Config = map[string]string{"confluent.placement.constraints": `{"version":2,"replicas":[{"count":3}]}`}
 	errs := Validate(Input{
 		Topics:   []*v1alpha1.KafkaTopic{tp},
 		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cfgCluster()},
@@ -2377,7 +2377,7 @@ func TestClusterReplicaPlacementExcludesDefaultReplicationFactor(t *testing.T) {
 }
 
 func TestClusterReplicaPlacementRejectsUnknownConstraints(t *testing.T) {
-	for _, v := range []string{"", "Topic", "brokerdefault"} {
+	for _, v := range []string{"", "Topic", "brokerdefault", `{"version":1`, `{"version":3,"replicas":[{"count":1,"constraints":{"rack":"dc1"}}]}`} {
 		cl := placementCluster()
 		cl.Spec.Defaults.ReplicaPlacement.Constraints = v
 		errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cl}})
@@ -2514,4 +2514,97 @@ func TestMirrorReplicaPlacementErrorNilCluster(t *testing.T) {
 	m := mkMirror("orders-mirror", "prod", "orders", "")
 	m.Spec.ReplicationFactor = &rf
 	require.NoError(t, MirrorReplicaPlacementError(m, nil))
+}
+
+const declaredConstraint = `{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":2,"constraints":{"rack":"dc2"}}]}`
+
+func declaredCluster(racks ...string) *v1alpha1.KafkaCluster {
+	cl := placementCluster()
+	cl.Spec.Defaults.ReplicaPlacement.Constraints = declaredConstraint
+	if racks != nil {
+		cl.Spec.Defaults.ReplicaPlacement.LeaderDistribution = &v1alpha1.LeaderDistribution{Racks: racks}
+	}
+	return cl
+}
+
+func TestClusterDeclaredConstraintValid(t *testing.T) {
+	errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": declaredCluster()}})
+	require.Empty(t, errs)
+}
+
+func TestClusterDeclaredConstraintMustBeBrokerDefaultOrJSON(t *testing.T) {
+	cl := declaredCluster()
+	cl.Spec.Defaults.ReplicaPlacement.Constraints = `{"version":1`
+	errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cl}})
+	require.True(t, errorsContain(errs, "defaults.replicaPlacement.constraints"), "got %v", errs)
+	require.True(t, errorsContain(errs, "BrokerDefault"), "got %v", errs)
+}
+
+func TestClusterDeclaredConstraintVersionIsChecked(t *testing.T) {
+	cl := declaredCluster()
+	cl.Spec.Defaults.ReplicaPlacement.Constraints = `{"version":3,"replicas":[{"count":1,"constraints":{"rack":"dc1"}}]}`
+	errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cl}})
+	require.True(t, errorsContain(errs, "defaults.replicaPlacement.constraints"), "got %v", errs)
+	require.True(t, errorsContain(errs, "version must be 1 or 2"), "got %v", errs)
+}
+
+func TestClusterDeclaredConstraintExcludesDefaultReplicationFactor(t *testing.T) {
+	rf := 3
+	cl := declaredCluster()
+	cl.Spec.Defaults.ReplicationFactor = &rf
+	errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cl}})
+	require.True(t, errorsContain(errs, "defaults.replicationFactor and defaults.replicaPlacement are mutually exclusive"), "got %v", errs)
+}
+
+func TestLeaderRacksMustBeReplicaRacksOfDeclaredConstraint(t *testing.T) {
+	errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": declaredCluster("dc1", "dc3")}})
+	require.True(t, errorsContain(errs, `"dc3" is not the rack of a replica group of the declared constraint`), "got %v", errs)
+
+	require.Empty(t, Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": declaredCluster("dc1", "dc2")}}))
+}
+
+func TestLeaderRacksMustNotBeObserverOnlyRacks(t *testing.T) {
+	cl := declaredCluster("dc1", "dc2")
+	cl.Spec.Defaults.ReplicaPlacement.Constraints = `{"version":1,"replicas":[{"count":1,"constraints":{"rack":"dc1"}}],"observers":[{"count":1,"constraints":{"rack":"dc2"}}]}`
+	errs := Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cl}})
+	require.True(t, errorsContain(errs, `"dc2" is not the rack of a replica group of the declared constraint`), "got %v", errs)
+}
+
+func TestLeaderRacksAreNotCheckedWhenAReplicaGroupHasNoRack(t *testing.T) {
+	cl := declaredCluster("dc1", "dc3")
+	cl.Spec.Defaults.ReplicaPlacement.Constraints = `{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":2}]}`
+	require.Empty(t, Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cl}}))
+}
+
+func TestLeaderRacksAreNotCheckedUnderBrokerDefault(t *testing.T) {
+	require.Empty(t, Validate(Input{Clusters: map[string]*v1alpha1.KafkaCluster{"prod": leaderCluster("dc1", "dc3")}}))
+}
+
+func TestTopicOwnPlacementConstraintIsChecked(t *testing.T) {
+	tp := topic("orders", "prod", "payments.orders", 6)
+	tp.Spec.Config = map[string]string{"confluent.placement.constraints": `{"version":1`}
+	errs := Validate(Input{Topics: []*v1alpha1.KafkaTopic{tp}})
+	require.True(t, errorsContain(errs, "orders"), "got %v", errs)
+	require.True(t, errorsContain(errs, "confluent.placement.constraints"), "got %v", errs)
+}
+
+func TestTopicOwnPlacementConstraintValidUnderDeclaredCluster(t *testing.T) {
+	tp := topic("orders", "prod", "payments.orders", 6)
+	tp.Spec.Config = map[string]string{"confluent.placement.constraints": declaredConstraint}
+	errs := Validate(Input{
+		Topics:   []*v1alpha1.KafkaTopic{tp},
+		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": declaredCluster()},
+	})
+	require.Empty(t, errs)
+}
+
+func TestTopicReplicationFactorRejectedUnderDeclaredConstraint(t *testing.T) {
+	rf := 3
+	tp := topic("orders", "prod", "payments.orders", 6)
+	tp.Spec.ReplicationFactor = &rf
+	errs := Validate(Input{
+		Topics:   []*v1alpha1.KafkaTopic{tp},
+		Clusters: map[string]*v1alpha1.KafkaCluster{"prod": declaredCluster()},
+	})
+	require.True(t, errorsContain(errs, "spec.replicationFactor must be omitted"), "got %v", errs)
 }

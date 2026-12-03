@@ -62,3 +62,13 @@ func TestLeaderDistributionSettleTime(t *testing.T) {
 	d.ReplicaPlacement.LeaderDistribution.SettleTime = &metav1.Duration{}
 	assert.Equal(t, time.Duration(0), d.LeaderDistributionSettleTime(), "an explicit zero is honored")
 }
+
+func TestDeclaredConstraint(t *testing.T) {
+	var none *ClusterDefaults
+	assert.Equal(t, "", none.DeclaredConstraint())
+	assert.Equal(t, "", (&ClusterDefaults{}).DeclaredConstraint())
+	bd := &ClusterDefaults{ReplicaPlacement: &ReplicaPlacement{Constraints: ReplicaPlacementBrokerDefault}}
+	assert.Equal(t, "", bd.DeclaredConstraint())
+	js := &ClusterDefaults{ReplicaPlacement: &ReplicaPlacement{Constraints: `{"version":1}`}}
+	assert.Equal(t, `{"version":1}`, js.DeclaredConstraint())
+}

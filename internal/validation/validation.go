@@ -6,10 +6,12 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/monedula-dev/monedula-gitops/internal/api/v1alpha1"
+	"github.com/monedula-dev/monedula-gitops/internal/placement"
 	"github.com/monedula-dev/monedula-gitops/internal/quota"
 	"github.com/monedula-dev/monedula-gitops/internal/rbac"
 	"github.com/monedula-dev/monedula-gitops/internal/user"
@@ -78,10 +80,6 @@ func opError(prefix, op string) Error {
 	}
 	return errf("%s: invalid operation %q", prefix, op)
 }
-
-// placementConstraintsKey is the Confluent topic config that drives replica
-// placement. It is mutually exclusive with an explicit replication factor.
-const placementConstraintsKey = "confluent.placement.constraints"
 
 // ValidateAccessPolicyShape checks the per-resource shape of a KafkaAccessPolicy
 // (spec §20.3). It does NOT check clusterRef resolution or cross-policy ACL
@@ -481,8 +479,13 @@ func Validate(in Input) []error {
 		// derives replication from it, so an explicit replication factor must be
 		// omitted. Reject the combination early with a clear message.
 		if tp.Spec.ReplicationFactor != nil {
-			if _, hasPlacement := tp.Spec.Config[placementConstraintsKey]; hasPlacement {
-				errs = append(errs, errf("KafkaTopic %s: spec.replicationFactor and config %q are mutually exclusive; omit replicationFactor and let the placement constraint determine replication", name, placementConstraintsKey))
+			if _, hasPlacement := tp.Spec.Config[placement.ConfigKey]; hasPlacement {
+				errs = append(errs, errf("KafkaTopic %s: spec.replicationFactor and config %q are mutually exclusive; omit replicationFactor and let the placement constraint determine replication", name, placement.ConfigKey))
+			}
+		}
+		if own, ok := tp.Spec.Config[placement.ConfigKey]; ok {
+			if _, err := placement.Parse(own); err != nil {
+				errs = append(errs, errf("KafkaTopic %s: config %q: %v", name, placement.ConfigKey, err))
 			}
 		}
 		topicName := tp.ResolvedTopicName()
@@ -832,12 +835,18 @@ func Validate(in Input) []error {
 			if p := cl.Spec.Defaults.TopicDeletionPolicy; p != "" && p != "Orphan" && p != "Delete" {
 				errs = append(errs, errf("KafkaCluster %s: invalid defaults.topicDeletionPolicy %q (must be Orphan or Delete)", k, p))
 			}
-			// defaults.replicaPlacement: the only constraints source is
-			// BrokerDefault, and a placement constraint excludes a default
-			// replication factor.
+			// defaults.replicaPlacement: the constraints source is
+			// BrokerDefault or a placement constraint as JSON, and a placement
+			// constraint excludes a default replication factor.
 			if rp := cl.Spec.Defaults.ReplicaPlacement; rp != nil {
+				var declared *placement.Constraint
 				if rp.Constraints != v1alpha1.ReplicaPlacementBrokerDefault {
-					errs = append(errs, errf("KafkaCluster %s: invalid defaults.replicaPlacement.constraints %q (must be %s)", k, rp.Constraints, v1alpha1.ReplicaPlacementBrokerDefault))
+					c, err := placement.Parse(rp.Constraints)
+					if err != nil {
+						errs = append(errs, errf("KafkaCluster %s: invalid defaults.replicaPlacement.constraints (must be %s or a placement constraint as JSON): %v", k, v1alpha1.ReplicaPlacementBrokerDefault, err))
+					} else {
+						declared = &c
+					}
 				}
 				if cl.Spec.Defaults.ReplicationFactor != nil {
 					errs = append(errs, errf("KafkaCluster %s: defaults.replicationFactor and defaults.replicaPlacement are mutually exclusive", k))
@@ -853,6 +862,9 @@ func Validate(in Input) []error {
 							errs = append(errs, errf("KafkaCluster %s: defaults.replicaPlacement.leaderDistribution.racks lists %q more than once", k, r))
 						}
 						distinct[r] = true
+						if declared != nil && !declared.AnyRack() && !slices.Contains(declared.ReplicaRacks(), r) {
+							errs = append(errs, errf("KafkaCluster %s: defaults.replicaPlacement.leaderDistribution.racks: %q is not the rack of a replica group of the declared constraint", k, r))
+						}
 					}
 					if len(distinct) < 2 {
 						errs = append(errs, errf("KafkaCluster %s: defaults.replicaPlacement.leaderDistribution.racks needs at least two distinct racks", k))

@@ -293,23 +293,29 @@ type ClusterDefaults struct {
 	TopicDeletionPolicy string `json:"topicDeletionPolicy,omitempty"`
 	// replicaPlacement declares that replica placement on this cluster is
 	// decided by a placement constraint rather than a replication factor.
-	// The tool only declares the constraint; it never applies it to the
-	// brokers. Mutually exclusive with replicationFactor. Topics on such a
-	// cluster must not set spec.replicationFactor.
+	// With a constraint given as JSON the tool sets it on the topics; it
+	// never applies anything to the brokers. Mutually exclusive with
+	// replicationFactor. Topics on such a cluster must not set
+	// spec.replicationFactor.
 	ReplicaPlacement *ReplicaPlacement `json:"replicaPlacement,omitempty"`
 }
 
-// ReplicaPlacementBrokerDefault is the only ReplicaPlacement.Constraints
-// value: the brokers and controllers set confluent.log.placement.constraints.
+// ReplicaPlacementBrokerDefault is the ReplicaPlacement.Constraints value that
+// leaves the constraint to the brokers and controllers
+// (confluent.log.placement.constraints).
 const ReplicaPlacementBrokerDefault = "BrokerDefault"
 
 // ReplicaPlacement describes where the cluster's placement constraint comes
-// from. The tool declares the constraint; it never applies it to the brokers.
+// from. With a JSON constraint the tool sets it on topics; it never applies
+// anything to the brokers.
 type ReplicaPlacement struct {
-	// constraints selects the source of the placement constraint.
-	// BrokerDefault: the brokers and controllers set
-	// confluent.log.placement.constraints.
-	// +kubebuilder:validation:Enum=BrokerDefault
+	// constraints is either BrokerDefault or a Confluent placement constraint
+	// as JSON. BrokerDefault: the brokers and controllers set
+	// confluent.log.placement.constraints and the tool sends no constraint.
+	// JSON: the tool sets it as confluent.placement.constraints on every
+	// topic of the cluster that does not set its own.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=4096
 	Constraints string `json:"constraints"`
 	// leaderDistribution, when set, keeps the preferred leaders of each topic
 	// spread evenly across the listed racks. The tool only reorders replicas

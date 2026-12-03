@@ -20,6 +20,15 @@ func (t *KafkaTopic) ResolvedTopicName() string {
 	return t.Name
 }
 
+// DeclaredConstraint returns the placement constraint the cluster declares as
+// JSON, or "" when it declares none or leaves it to the brokers. Nil-safe.
+func (d *ClusterDefaults) DeclaredConstraint() string {
+	if d == nil || d.ReplicaPlacement == nil || d.ReplicaPlacement.Constraints == ReplicaPlacementBrokerDefault {
+		return ""
+	}
+	return d.ReplicaPlacement.Constraints
+}
+
 // LeaderDistributionRacks returns the racks that share leadership on this
 // cluster, or nil when the cluster declares no leader distribution. Nil-safe.
 func (d *ClusterDefaults) LeaderDistributionRacks() []string {

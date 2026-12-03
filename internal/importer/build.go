@@ -12,19 +12,13 @@ import (
 	"github.com/monedula-dev/monedula-gitops/internal/kafka"
 	"github.com/monedula-dev/monedula-gitops/internal/mds"
 	"github.com/monedula-dev/monedula-gitops/internal/mirror"
+	"github.com/monedula-dev/monedula-gitops/internal/placement"
 	"github.com/monedula-dev/monedula-gitops/internal/rbac"
 	"github.com/monedula-dev/monedula-gitops/internal/schemaregistry"
 	"github.com/monedula-dev/monedula-gitops/internal/schemaregistry/recordname"
 )
 
 const importedFromAnnotation = "gitops.monedula.dev/imported-from-cluster"
-
-// placementConstraintsKey is the Confluent topic config that drives replica
-// placement. It mirrors the consts of the same name in internal/validation and
-// internal/defaulting: validation rejects manifests that set both
-// spec.replicationFactor and this config, so the importer must omit the RF
-// whenever the live config carries the constraint.
-const placementConstraintsKey = "confluent.placement.constraints"
 
 // Result is the output of Build: reconstructed topic and access-policy manifests
 // plus any warnings about lossy reconstruction decisions.
@@ -249,7 +243,7 @@ func Build(snap Snapshot, clusterName string, accessBackends []string, mdsCfg *v
 		// constraint determines replication), so emitting both would generate a
 		// manifest the tool itself rejects. The same applies when the cluster
 		// declares defaults.replicaPlacement (broker-level constraint).
-		_, hasPlacement := ts.Config[placementConstraintsKey]
+		_, hasPlacement := ts.Config[placement.ConfigKey]
 		if ts.ReplicationFactor > 0 && !hasPlacement && !opt.ClusterReplicaPlacement {
 			rf := ts.ReplicationFactor
 			tp.Spec.ReplicationFactor = &rf

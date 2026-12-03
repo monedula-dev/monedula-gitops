@@ -112,7 +112,7 @@ func TestTopicClusterRFSkippedWithPlacementConstraint(t *testing.T) {
 	tp := &v1alpha1.KafkaTopic{
 		ObjectMeta: metav1.ObjectMeta{Name: "orders"},
 		Spec: v1alpha1.KafkaTopicSpec{
-			Config: map[string]string{"confluent.placement.constraints": `{"version":2}`},
+			Config: map[string]string{"confluent.placement.constraints": `{"version":2,"replicas":[{"count":3}]}`},
 		},
 	}
 	Topic(tp, &v1alpha1.ClusterDefaults{ReplicationFactor: &rf})
