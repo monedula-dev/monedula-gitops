@@ -460,6 +460,17 @@ func clusterDeclaresPlacement(clusters map[string]*v1alpha1.KafkaCluster, name s
 	return ok && cl != nil && cl.Spec.Defaults.HasReplicaPlacement()
 }
 
+// isDeclaredConstraint reports whether v is, textually, the JSON constraint
+// the named cluster declares.
+func isDeclaredConstraint(clusters map[string]*v1alpha1.KafkaCluster, name, v string) bool {
+	cl, ok := clusters[name]
+	if !ok || cl == nil {
+		return false
+	}
+	d := cl.Spec.Defaults.DeclaredConstraint()
+	return d != "" && d == v
+}
+
 func Validate(in Input) []error {
 	var errs []error
 	seen := map[string]string{} // "cluster\x00topicName" -> resource name
@@ -492,7 +503,9 @@ func Validate(in Input) []error {
 				errs = append(errs, errf("KafkaTopic %s: spec.replicationFactor and config %q are mutually exclusive; omit replicationFactor and let the placement constraint determine replication", name, placement.ConfigKey))
 			}
 		}
-		if own, ok := tp.Spec.Config[placement.ConfigKey]; ok {
+		// A constraint identical to the cluster's declared one is that value
+		// injected by defaulting; the cluster-level check reports it.
+		if own, ok := tp.Spec.Config[placement.ConfigKey]; ok && !isDeclaredConstraint(in.Clusters, tp.Spec.ClusterRef.Name, own) {
 			if _, err := placement.Parse(own); err != nil {
 				errs = append(errs, errf("KafkaTopic %s: config %q: %v", name, placement.ConfigKey, err))
 			}

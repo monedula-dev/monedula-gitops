@@ -2638,3 +2638,50 @@ func TestTopicReplicationFactorAndOwnConstraintOnPlainClusterStillMutuallyExclus
 	require.True(t, errorsContain(errs, "mutually exclusive"), "got %v", errs)
 	require.Len(t, errs, 1)
 }
+
+func TestMirrorTopicReplicationFactorRejectedUnderDeclaredConstraint(t *testing.T) {
+	rf := 3
+	m := mkMirror("orders-mirror", "prod", "orders", "")
+	m.Spec.ReplicationFactor = &rf
+	cl := declaredCluster()
+	cl.Spec.REST = &v1alpha1.KafkaRESTConfig{}
+	errs := Validate(Input{
+		MirrorTopics: []*v1alpha1.KafkaMirrorTopic{m},
+		Clusters:     map[string]*v1alpha1.KafkaCluster{"prod": cl},
+	})
+	require.True(t, errorsContain(errs, "KafkaMirrorTopic"), "got %v", errs)
+	require.True(t, errorsContain(errs, "spec.replicationFactor must be omitted"), "got %v", errs)
+}
+
+// Defaulting copies the cluster's declared constraint into every topic's
+// config; an invalid one is reported once, on the cluster, not once per topic
+// for a key the topic never wrote.
+func TestInvalidDeclaredConstraintIsReportedOnlyOnTheCluster(t *testing.T) {
+	bad := `{"version":1`
+	cl := declaredCluster()
+	cl.Spec.Defaults.ReplicaPlacement.Constraints = bad
+	var topics []*v1alpha1.KafkaTopic
+	for _, n := range []string{"a", "b", "c"} {
+		tp := topic(n, "prod", "t."+n, 6)
+		tp.Spec.Config = map[string]string{"confluent.placement.constraints": bad}
+		topics = append(topics, tp)
+	}
+	errs := Validate(Input{Topics: topics, Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cl}})
+	require.Len(t, errs, 1, "got %v", errs)
+	require.True(t, errorsContain(errs, "defaults.replicaPlacement.constraints"), "got %v", errs)
+
+	own := topic("own", "prod", "t.own", 6)
+	own.Spec.Config = map[string]string{"confluent.placement.constraints": `{"version":9}`}
+	errs = Validate(Input{Topics: append(topics, own), Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cl}})
+	require.Len(t, errs, 2, "got %v", errs)
+	require.True(t, errorsContain(errs, "KafkaTopic own"), "got %v", errs)
+}
+
+func TestTopicEmptyOwnConstraintIsStillCheckedWithoutADeclaredOne(t *testing.T) {
+	tp := topic("orders", "prod", "payments.orders", 6)
+	tp.Spec.Config = map[string]string{"confluent.placement.constraints": ""}
+	for _, cl := range []*v1alpha1.KafkaCluster{cfgCluster(), placementCluster()} {
+		errs := Validate(Input{Topics: []*v1alpha1.KafkaTopic{tp}, Clusters: map[string]*v1alpha1.KafkaCluster{"prod": cl}})
+		require.True(t, errorsContain(errs, "KafkaTopic orders"), "got %v", errs)
+	}
+}
