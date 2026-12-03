@@ -1,0 +1,46 @@
+steps:
+  # Created outside the tool: every preferred leader lands in dc1.
+  - run: exec
+    exec:
+      service: dc1-1
+      command: ["kafka-topics", "--bootstrap-server", "localhost:9092", "--create", "--topic", "rebalanced", "--partitions", "6"]
+    expect: { exitCode: 0 }
+  - run: diff
+    expect:
+      exitCode: 0
+      outputContains:
+        - "LeaderDistributionSkewed"
+        - "dc1=6 dc2=0"
+        - "rebalance-leaders"
+  - run: rebalance-leaders
+    flags: ["--dry-run"]
+    expect:
+      exitCode: 0
+      outputContains:
+        - "topic rebalanced: would correct 3 partition(s) (dc1=6 dc2=0)"
+        - "1 would be corrected"
+  # Still skewed after the dry run.
+  - run: diff
+    expect:
+      exitCode: 0
+      outputContains:
+        - "dc1=6 dc2=0"
+  - run: rebalance-leaders
+    expect:
+      exitCode: 0
+      outputContains:
+        - "topic rebalanced: corrected 3 partition(s) (dc1=3 dc2=3)"
+        - "1 corrected, 0 balanced, 0 skipped, 0 deferred, 0 failed"
+  # A second run finds nothing to do.
+  - run: rebalance-leaders
+    expect:
+      exitCode: 0
+      outputContains:
+        - "topic rebalanced: balanced (dc1=3 dc2=3)"
+liveState:
+  topics:
+    - name: rebalanced
+  leaderDistribution:
+    - topic: rebalanced
+      preferredLeadersByRack: { dc1: 3, dc2: 3 }
+      leadersByRack: { dc1: 3, dc2: 3 }

@@ -37,6 +37,7 @@ human-readable README and the machine-checked e2e test.
 | `27-leader-distribution` | cli | multi-rack | With a broker-level placement constraint, `apply` spreads a new topic's preferred leaders over both racks, and again after a partition increase |
 | `28-leader-distribution-observers` | cli | multi-rack | The same on a topic with observers, which verifies Confluent's undocumented observers wire field on every supported Confluent Server line |
 | `29-leader-skew-report` | cli | multi-rack | A topic created outside the tool is skewed: `diff` and `verify` report it as an informational finding (exit 0) and `apply` leaves it alone |
+| `30-rebalance-leaders` | cli | multi-rack | A topic created outside the tool is skewed: `rebalance-leaders --dry-run` shows the correction and `rebalance-leaders` spreads the preferred leaders over both racks |
 
 ## Scenario convention
 
