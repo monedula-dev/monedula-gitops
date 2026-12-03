@@ -6,6 +6,11 @@
 # defaults.replicationFactor is not allowed here, and topics and mirror topics
 # that reference this cluster must omit spec.replicationFactor.
 #
+# Instead of BrokerDefault, constraints may hold the Confluent placement
+# constraint itself as JSON (see the commented example under constraints). The
+# tool then sets it on every topic of the cluster, and `doctor` checks that the
+# racks it names have enough brokers.
+#
 # leaderDistribution is optional. With it, `apply` spreads the preferred leaders
 # of each topic it created or added partitions to across the listed racks, and
 # runs a preferred-leader election. The operator does the same continuously for
@@ -27,6 +32,11 @@ spec:
   defaults:
     replicaPlacement:
       constraints: BrokerDefault
+      # Or declare the constraint itself. It is then set on every topic of the
+      # cluster that does not set its own confluent.placement.constraints;
+      # changing it on an existing topic needs --allow-destructive and moves
+      # no replicas.
+      # constraints: '{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":2,"constraints":{"rack":"dc2"}}]}'
       # Optional: spread each topic's preferred leaders over these racks. Names
       # are broker.rack values; at least two, all distinct.
       leaderDistribution:
