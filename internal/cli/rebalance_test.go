@@ -178,6 +178,13 @@ func assertNoCall(t *testing.T, k *kafkamock.Client, method string) {
 	}
 }
 
+func TestRebalanceLeadersHelpNamesOnlyTheHumanOutputFormat(t *testing.T) {
+	usage := newRebalanceLeadersCmd().Flags().Lookup("output").Usage
+	assert.Contains(t, usage, "human")
+	assert.NotContains(t, usage, "yaml")
+	assert.NotContains(t, usage, "json")
+}
+
 func TestRebalanceLeadersDryRunChangesNothing(t *testing.T) {
 	manifests, clusterFile, k := leaderCmdFixture(t)
 

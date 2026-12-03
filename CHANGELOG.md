@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `rebalance-leaders --help` no longer lists `yaml` and `json` for `--output`.
+  The command prints human output only and rejects the other formats.
+
 ## [1.3.0] - 2026-12-03
 
 ### Added

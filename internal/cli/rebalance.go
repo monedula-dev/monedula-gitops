@@ -64,6 +64,8 @@ continuously. This command is for topics that already exist.`,
 		},
 	}
 	f.register(cmd)
+	// The shared flag offers yaml and json; this command prints human output only.
+	cmd.Flags().Lookup("output").Usage = "output format: human is the only one supported"
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show what would be corrected without changing anything")
 	cmd.Flags().StringArrayVar(&only, "topic", nil, "limit the run to this declared Kafka topic (repeatable; default: every declared topic)")
 	return cmd
