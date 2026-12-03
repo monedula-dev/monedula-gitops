@@ -2347,3 +2347,83 @@ func TestReconcileTopicWithoutReplicationFactorCreatesUnderClusterReplicaPlaceme
 		t.Fatalf("replication factor sent = %d, want 0 (not set)", live.ReplicationFactor)
 	}
 }
+
+// A changed placement constraint is gated like a partition increase: Blocked
+// (terminal, nothing sent) without the allow-destructive annotation, applied
+// with it.
+func TestReconcileTopicPlacementChangeBlockedWithoutAnnotation(t *testing.T) {
+	const old = `{"version":1,"replicas":[{"count":3,"constraints":{"rack":"dc1"}}],"observers":[]}`
+	const want = `{"version":1,"replicas":[{"count":2,"constraints":{"rack":"dc1"}},{"count":2,"constraints":{"rack":"dc2"}}]}`
+	newLive := func() []kafka.TopicState {
+		return []kafka.TopicState{{Name: "payments.orders", Partitions: 3, Config: map[string]string{
+			"retention.ms": "604800000", "confluent.placement.constraints": old}}}
+	}
+	declared := func() *v1alpha1.KafkaTopic {
+		tp := baseTopic("Enforce")
+		tp.Spec.Config["confluent.placement.constraints"] = want
+		return tp
+	}
+
+	k := kafkamock.New(newLive(), nil)
+	st, err := ReconcileTopic(context.Background(), declared(), cluster(), k, nil, stubResolver{}, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("blocked op is terminal, want nil error, got: %v", err)
+	}
+	if got := k.Calls(); len(got) != 0 {
+		t.Fatalf("blocked placement change must not mutate: calls = %v", got)
+	}
+	if st.Phase != v1alpha1.PhaseError {
+		t.Fatalf("phase = %q, want Error when blocked", st.Phase)
+	}
+	if st.Drift == nil || !st.Drift.Detected {
+		t.Fatalf("drift should remain detected when blocked: %+v", st.Drift)
+	}
+	if len(st.Drift.Fields) != 1 || st.Drift.Fields[0] != "UpdateReplicaPlacement payments.orders [Blocked]" {
+		t.Fatalf("drift fields = %v", st.Drift.Fields)
+	}
+	if s, _, _ := condStatus(st.Conditions, v1alpha1.CondTopicSynced); s != metav1.ConditionFalse {
+		t.Fatalf("TopicSynced = %v, want False when blocked", s)
+	}
+
+	k2 := kafkamock.New(newLive(), nil)
+	tp2 := declared()
+	tp2.Annotations = map[string]string{"gitops.monedula.dev/allow-destructive": "true"}
+	st2, err2 := ReconcileTopic(context.Background(), tp2, cluster(), k2, nil, stubResolver{}, nil, nil, nil, nil)
+	if err2 != nil {
+		t.Fatalf("approved apply succeeded, want nil error, got: %v", err2)
+	}
+	if got := k2.Calls(); len(got) != 1 || got[0] != "UpdateTopicConfig payments.orders" {
+		t.Fatalf("calls = %v, want [UpdateTopicConfig payments.orders]", got)
+	}
+	if st2.Phase != v1alpha1.PhaseReady {
+		t.Fatalf("phase = %q, want Ready after approved apply", st2.Phase)
+	}
+	if st2.Drift != nil && st2.Drift.Detected {
+		t.Fatalf("drift after approved apply: %+v", st2.Drift)
+	}
+}
+
+// DetectOnly reports the placement change and sends nothing, even with the
+// approval annotation.
+func TestReconcileTopicPlacementChangeDetectOnlyReportsOnly(t *testing.T) {
+	live := []kafka.TopicState{{Name: "payments.orders", Partitions: 3, Config: map[string]string{
+		"retention.ms": "604800000", "confluent.placement.constraints": `{"version":1,"replicas":[{"count":3}]}`}}}
+	k := kafkamock.New(live, nil)
+	tp := baseTopic("DetectOnly")
+	tp.Spec.Config["confluent.placement.constraints"] = `{"version":1,"replicas":[{"count":2}]}`
+	tp.Annotations = map[string]string{"gitops.monedula.dev/allow-destructive": "true"}
+
+	st, err := ReconcileTopic(context.Background(), tp, cluster(), k, nil, stubResolver{}, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("DetectOnly is never a failure, got: %v", err)
+	}
+	if got := k.Calls(); len(got) != 0 {
+		t.Fatalf("DetectOnly mutated cluster: calls = %v", got)
+	}
+	if st.Drift == nil || !st.Drift.Detected {
+		t.Fatalf("drift = %+v, want detected", st.Drift)
+	}
+	if s, _, _ := condStatus(st.Conditions, v1alpha1.CondTopicSynced); s != metav1.ConditionFalse {
+		t.Fatalf("TopicSynced = %v, want False", s)
+	}
+}

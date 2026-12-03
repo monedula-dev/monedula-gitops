@@ -19,6 +19,7 @@ import (
 	"github.com/monedula-dev/monedula-gitops/internal/managedset"
 	"github.com/monedula-dev/monedula-gitops/internal/mirror"
 	"github.com/monedula-dev/monedula-gitops/internal/operations"
+	"github.com/monedula-dev/monedula-gitops/internal/placement"
 	"github.com/monedula-dev/monedula-gitops/internal/quota"
 	"github.com/monedula-dev/monedula-gitops/internal/rbac"
 	"github.com/monedula-dev/monedula-gitops/internal/schemaregistry"
@@ -360,7 +361,7 @@ func filterTopicOps(ops []operations.Operation, guards map[string]operations.Ope
 		if _, g := guards[op.Target]; g {
 			switch op.Action {
 			case operations.CreateTopic, operations.UpdateTopicConfig, operations.IncreasePartitions,
-				operations.UpdateReplicationFactor, operations.Rejected:
+				operations.UpdateReplicationFactor, operations.UpdateReplicaPlacement, operations.Rejected:
 				continue
 			}
 		}
@@ -398,6 +399,11 @@ func filterSchemaOps(ops []operations.Operation, guards map[string]operations.Op
 	}
 	return out
 }
+
+// placementChangeNote tells the reader what changing a topic's placement
+// constraint does and does not do. It travels on the operation, so the plan
+// and the apply result both show it.
+const placementChangeNote = "existing partitions keep their replicas and new partitions follow the constraint; moving replicas is left to Confluent's rebalancing tools"
 
 func computeTopicOps(desired Desired, live Live) []operations.Operation {
 	liveByName := make(map[string]kafka.TopicState, len(live.Topics))
@@ -458,6 +464,22 @@ func computeTopicOps(desired Desired, live Live) []operations.Operation {
 			}
 			want := dt.Config[k]
 			got, ok := lt.Config[k]
+			if k == placement.ConfigKey {
+				// Compared by meaning: the broker stores the constraint
+				// normalised, so equal text is not required.
+				if ok && placement.Equal(got, want) {
+					continue
+				}
+				op := operations.New(operations.UpdateReplicaPlacement)
+				op.Kind, op.Namespace, op.Name, op.Target = dt.Kind, dt.Namespace, dt.Name, dt.Name
+				op.Mode = dt.Mode
+				op.Field = k
+				op.From = got
+				op.To = want
+				op.Message = placementChangeNote
+				ops = append(ops, op)
+				continue
+			}
 			if ok && got == want {
 				continue
 			}

@@ -25,10 +25,14 @@ const (
 	UpdateTopicConfig       Action = "UpdateTopicConfig"
 	IncreasePartitions      Action = "IncreasePartitions"
 	UpdateReplicationFactor Action = "UpdateReplicationFactor"
-	DeleteTopic             Action = "DeleteTopic"
-	CreateAcl               Action = "CreateAcl"
-	DeleteAcl               Action = "DeleteAcl"
-	Rejected                Action = "Rejected"
+	// UpdateReplicaPlacement changes a topic's confluent.placement.constraints.
+	// Existing partitions keep their replicas; only partitions added later
+	// follow the new constraint.
+	UpdateReplicaPlacement Action = "UpdateReplicaPlacement"
+	DeleteTopic            Action = "DeleteTopic"
+	CreateAcl              Action = "CreateAcl"
+	DeleteAcl              Action = "DeleteAcl"
+	Rejected               Action = "Rejected"
 
 	RegisterSchema           Action = "RegisterSchema"
 	RaiseSchemaCompatibility Action = "RaiseSchemaCompatibility"
@@ -156,6 +160,7 @@ var taxonomy = map[Action]struct {
 	CreateAcl:               {RiskLow, GateNone},
 	IncreasePartitions:      {RiskMedium, GateDestructive},
 	UpdateReplicationFactor: {RiskHigh, GateDestructive},
+	UpdateReplicaPlacement:  {RiskMedium, GateDestructive},
 	DeleteAcl:               {RiskMedium, GatePrune},
 	DeleteTopic:             {RiskCritical, GateDelete},
 

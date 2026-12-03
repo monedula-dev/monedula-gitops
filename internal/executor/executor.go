@@ -352,7 +352,7 @@ func dispatch(ctx context.Context, c Clients, op operations.Operation, failedTop
 			return errRESTNotConfigured
 		}
 		return c.Mirrors.AlterMirrorConfig(ctx, op)
-	case operations.UpdateTopicConfig:
+	case operations.UpdateTopicConfig, operations.UpdateReplicaPlacement:
 		return client.UpdateTopicConfig(ctx, op.Target, map[string]string{op.Field: op.To})
 	case operations.IncreasePartitions:
 		return client.CreatePartitions(ctx, op.Target, op.Partitions)
