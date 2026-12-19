@@ -26,7 +26,7 @@ jobs:
       e2e: ${{ steps.cells.outputs.e2e }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
       - id: cells
@@ -54,7 +54,7 @@ jobs:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
       # Authenticated pulls when credentials exist: several cells x several images
