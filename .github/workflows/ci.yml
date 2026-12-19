@@ -227,3 +227,31 @@ jobs:
           path: compose-logs/
           retention-days: 7
           if-no-files-found: warn
+  # The single status check that branch protection on main requires (and that
+  # Dependabot auto-merge waits for). The matrix job names come from
+  # internal/matrix/versions.yaml, so requiring them one by one would leave a
+  # new cell ungated, or block every PR on a removed one, whenever that file
+  # changes. Add any new job to `needs` here, or it will not gate merges.
+  ci-ok:
+    if: always()
+    needs:
+      - build-test
+      - envtest
+      - lint
+      - helm
+      - goreleaser-check
+      - matrix
+      - integration-matrix
+      - replica-placement-matrix
+    runs-on: ubuntu-latest
+    steps:
+      # `skipped` counts as a failure too: a matrix job is skipped when the
+      # `matrix` job it needs fails, and that must not read as a pass.
+      - name: Every needed job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for r in $RESULTS; do
+            [ "$r" = success ] || exit 1
+          done

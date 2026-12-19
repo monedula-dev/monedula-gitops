@@ -1,11 +1,24 @@
-# To get started with Dependabot version updates, you'll need to specify which
-# package ecosystems to update and where the package manifests are located.
-# Please see the documentation for all configuration options:
-# https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
-
+# Patch and minor updates are merged automatically once the `ci-ok` check
+# passes; see .github/workflows/dependabot-automerge.yml for the exact policy.
 version: 2
 updates:
-  - package-ecosystem: "gomod" # See documentation for possible values
-    directory: "/" # Location of package manifests
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      # k8s.io/api, apimachinery and client-go are released in lockstep and
+      # must move together; separate PRs leave go.mod on mismatched versions
+      # between merges (as #63 did: apimachinery 0.37.4 next to api 0.37.3).
+      # controller-runtime pins a k8s minor, so it belongs with them.
+      kubernetes:
+        patterns:
+          - "k8s.io/*"
+          - "sigs.k8s.io/*"
+      franz-go:
+        patterns:
+          - "github.com/twmb/franz-go*"
+  - package-ecosystem: "github-actions"
+    directory: "/"
     schedule:
       interval: "weekly"
