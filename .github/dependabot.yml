@@ -1,4 +1,4 @@
-# Patch and minor updates are merged automatically once the `ci-ok` check
+# Patch and minor updates (Kubernetes modules excepted) are merged automatically once the `ci-ok` check
 # passes; see .github/workflows/dependabot-automerge.yml for the exact policy.
 version: 2
 updates:
