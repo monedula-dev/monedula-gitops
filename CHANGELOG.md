@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `rebalance-leaders --help` no longer lists `yaml` and `json` for `--output`.
   The command prints human output only and rejects the other formats.
 
+### Security
+
+- `k8s.io/client-go` and `k8s.io/api` 0.37.3 -> 0.37.4, for CVE-2026-126533
+  (the metadata client did not validate resource names).
+
 ## [1.3.0] - 2026-12-03
 
 ### Added
