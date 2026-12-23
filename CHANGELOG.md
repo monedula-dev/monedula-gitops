@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `k8s.io/client-go` and `k8s.io/api` 0.37.3 -> 0.37.4, for CVE-2026-126533
   (the metadata client did not validate resource names).
+- Go 1.27.5 minimum (`go.mod`, was 1.27.4) and `golang.org/x/net` 0.63.0 ->
+  0.64.0, for GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049,
+  GO-2026-7051 and GO-2026-7052 (denial of service in `net/http`,
+  `encoding/json` and `mime/multipart`, and HTTP/2 connection reuse through an
+  HTTPS proxy).
 
 ## [1.3.0] - 2026-12-03
 
